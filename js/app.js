@@ -842,19 +842,23 @@ async function startMusicMode(source) {
 
 async function stopMusicMode(restoreHw = true) {
   const wasRunning = musicEngine.running;
+  const wasLive = wasRunning || musicHwReady;
   musicHwReady = false;
   musicEngine.stop();
   clearMusicCanvas();
   updateMusicStatusUI();
 
+  // Always send CMD 0x13 to clear XRAM live RGB flag whenever Music Mode was active,
+  // even when switching directly to another lighting mode or Per-Key RGB!
+  if (wasLive && dev.connected) {
+    try {
+      await dev.exitMusicMode();
+    } catch (_) {}
+  }
+
   if (restoreHw && state.config.ledModeHw === 29) {
     state.config.ledModeHw = state.prevLedModeHw || 4;
     syncConfigControls();
-    if (dev.connected) {
-      try {
-        await dev.exitMusicMode();
-      } catch (_) {}
-    }
   }
   renderKeyboard();
   if (wasRunning && restoreHw) showToast(t("msgMusicStopped"));

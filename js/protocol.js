@@ -150,8 +150,10 @@ export class NT75Device {
     // Pending input report promise queue & strict non-overlapping HID mutex
     this._pendingResolve = null;
     this._pendingCmd = null;
+    this._pendingAddr = null;
     this._streamingBusy = false;
     this._cmdBusy = false;
+    this._cmdQueue = Promise.resolve();
     this._liveFramesAcked = 0;
     this._liveLastError = null;
     this._boundInputHandler = this._onInputReport.bind(this);
@@ -262,15 +264,21 @@ export class NT75Device {
     if (event.reportId !== REPORT_ID) return;
     const arr = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
     const respCmd = arr[2]; // wire[3]
-    if (this._pendingResolve && (this._pendingCmd === null || respCmd === this._pendingCmd)) {
+    const respAddr = arr[4] | (arr[5] << 8); // wire[5..6]
+    if (
+      this._pendingResolve &&
+      (this._pendingCmd === null || respCmd === this._pendingCmd) &&
+      (this._pendingAddr === null || respAddr === this._pendingAddr)
+    ) {
       const resolve = this._pendingResolve;
       this._pendingResolve = null;
       this._pendingCmd = null;
+      this._pendingAddr = null;
       resolve(arr);
     }
   }
 
-  async _sendAndRecv(packet, expectedCmd, timeoutMs = 1200, silent = false) {
+  async _sendAndRecv(packet, expectedCmd, timeoutMs = 1200, silent = false, expectedAddr = null) {
     if (!silent) {
       const fullWirePreview = new Uint8Array(64);
       fullWirePreview[0] = REPORT_ID;
@@ -295,11 +303,13 @@ export class NT75Device {
         if (this._pendingResolve === resolve) {
           this._pendingResolve = null;
           this._pendingCmd = null;
+          this._pendingAddr = null;
           reject(new Error(`Timeout phản hồi cho lệnh 0x${expectedCmd.toString(16)}`));
         }
       }, timeoutMs);
 
       this._pendingCmd = expectedCmd;
+      this._pendingAddr = expectedAddr;
       this._pendingResolve = (arr) => {
         clearTimeout(timer);
         resolve(arr);
@@ -315,21 +325,27 @@ export class NT75Device {
     return resp;
   }
 
-  async waitIdle(maxMs = 400) {
+  async waitIdle(maxMs = 800) {
     const start = Date.now();
     while ((this._streamingBusy || this._cmdBusy) && Date.now() - start < maxMs) {
       await new Promise((r) => setTimeout(r, 10));
     }
   }
 
-  async _withCmdLock(fn) {
-    await this.waitIdle(600);
-    this._cmdBusy = true;
-    try {
-      return await fn();
-    } finally {
-      this._cmdBusy = false;
-    }
+  _withCmdLock(fn) {
+    // Strict FIFO promise queue so two Flash/HID sessions can NEVER overlap on the 8051 MCU
+    const run = async () => {
+      await this.waitIdle(1200);
+      this._cmdBusy = true;
+      try {
+        return await fn();
+      } finally {
+        this._cmdBusy = false;
+      }
+    };
+    const next = this._cmdQueue.then(run, run);
+    this._cmdQueue = next.catch(() => {});
+    return next;
   }
 
   async beginSession() {
@@ -337,9 +353,13 @@ export class NT75Device {
   }
 
   async endSession() {
-    // Original binary (0x476db8) calls Sleep(10) before sending CMD 0x02
+    // Original binary (0x476db8) calls Sleep(10) before sending CMD 0x02;
+    // Wait 85ms afterward so the VS11K09A 8051 MCU finishes committing Flash before any next session
     await new Promise((r) => setTimeout(r, 15));
     await this._sendAndRecv(buildPacket(CMD.END), CMD.END);
+    if (!this.demoMode) {
+      await new Promise((r) => setTimeout(r, 85));
+    }
   }
 
   async readChunked(cmd, totalLen, baseAddr = 0) {
@@ -759,10 +779,11 @@ export class NT75Device {
       }
 
       for (let offset = 0; offset < raw.length; offset += this.chunkSize) {
+        if (this._cmdBusy) break;
         const len = Math.min(this.chunkSize, raw.length - offset);
         const slice = raw.subarray(offset, offset + len);
         const pkt = buildPacket(CMD.STREAM_LIVE_RGB, len, offset, slice);
-        await this._sendAndRecv(pkt, CMD.STREAM_LIVE_RGB, 350, true);
+        await this._sendAndRecv(pkt, CMD.STREAM_LIVE_RGB, 350, true, offset);
       }
       this._liveFramesAcked++;
       this._liveLastError = null;

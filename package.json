@@ -1,10 +1,11 @@
 {
   "name": "nt75-webhid",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Offline WebHID configurator for Epomaker / Next Time 75 (EVision VS11K09A)",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
+  "homepage": "https://github.com/nvphuoc1172/nt75-webhid",
   "author": "nvphuoc1172",
   "scripts": {
     "start": "python serve-local.py 8765",
@@ -12,8 +13,8 @@
     "layers": "python nt75-layer-switch.py",
     "music": "python nt75-music.py",
     "electron": "electron .",
-    "dist:win": "electron-builder --win --x64",
-    "dist:linux": "electron-builder --linux --x64"
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:linux": "electron-builder --linux --x64 --publish never"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -59,7 +60,7 @@
     "linux": {
       "icon": "electron/icon.png",
       "category": "Utility",
-      "maintainer": "nvphuoc1172",
+      "maintainer": "nvphuoc1172 <nguyenvanphuoc1172@gmail.com>",
       "target": [
         {
           "target": "AppImage",

@@ -16,7 +16,6 @@ import {
   MACRO_KEYS,
   LIGHT_MODES,
   COLOR_PRESETS,
-  KNOB_PRESETS,
   HW_FN_KEY,
   BLANK_KEY,
   TRANSPARENT_KEY,
@@ -265,7 +264,6 @@ function applyLanguage() {
   renderMacroEditor();
   renderLightModeSelect();
   renderMusicControls();
-  renderKnobControls();
   renderKeyboard();
   renderSelectedKeyPanel();
   updateConnectionUI();
@@ -404,13 +402,6 @@ function renderKeyboard() {
 
     chassis.appendChild(el);
   }
-
-  // Update Knob visual widget
-  const knobEl = $("knobWidget");
-  knobEl.classList.toggle("selected", state.activeTab === "knob");
-  const pressDesc = describeKeycode(state.knob.press, state.lang).short || "Blank";
-  const cwDesc = describeKeycode(state.knob.cw, state.lang).short || "Blank";
-  $("knobWidgetSub").textContent = `${pressDesc}/${cwDesc}`;
 }
 
 /* ==================== VIA VISUAL KEYCODE PICKER ==================== */
@@ -642,97 +633,6 @@ function textToMacroEvents(text, delay) {
     if (needShift) events.push({ code: 0xe1, isUp: true, type: 0, delay });
   }
   return events;
-}
-
-/* ==================== KNOB EDITOR ==================== */
-function getKnobActionChoices() {
-  const choices = [];
-  for (const k of MEDIA_KEYS) choices.push({ label: `[Media] ${k[state.lang] || k.en}`, bytes: k.bytes });
-  for (const k of OFFICE_KEYS) choices.push({ label: `[Office] ${k[state.lang] || k.en}`, bytes: k.bytes });
-  choices.push({ label: "Ctrl + Tab", bytes: [0x20, 0x01, 0x2b] });
-  choices.push({ label: "Ctrl + Shift + Tab", bytes: [0x20, 0x03, 0x2b] });
-  choices.push({ label: "Ctrl + W", bytes: [0x20, 0x01, 0x1a] });
-  for (const k of STANDARD_KEYS.filter((s) => s.code !== 0)) {
-    choices.push({ label: `[Key] ${k.label}`, bytes: [0x20, 0x00, k.code] });
-  }
-  for (const k of MOUSE_KEYS) choices.push({ label: `[Mouse] ${k[state.lang] || k.en}`, bytes: k.bytes });
-  choices.push({ label: `[Off] ${state.lang === "vi" ? "Tắt chức năng" : "Disabled"}`, bytes: [0x20, 0x00, 0x00] });
-  return choices;
-}
-
-function renderKnobControls() {
-  const banner = $("knobStatusBanner");
-  const hasAnySlot = dev.knobSlots.ccw !== null || dev.knobSlots.press !== null || dev.knobSlots.cw !== null;
-  if (hasAnySlot) {
-    banner.className = "alert alert-ok";
-    banner.textContent = `${t("knobAutoDetected")} (↺=#${dev.knobSlots.ccw ?? "?"}, ●=#${dev.knobSlots.press ?? "?"}, ↻=#${dev.knobSlots.cw ?? "?"})`;
-  } else {
-    banner.className = "alert alert-warn";
-    banner.textContent = t("knobNotDetectedWarn");
-  }
-
-  const presetBox = $("knobPresetList");
-  presetBox.innerHTML = "";
-  for (const p of KNOB_PRESETS) {
-    const btn = document.createElement("button");
-    btn.className = "sidebar-item";
-    btn.textContent = p[state.lang] || p.en;
-    btn.addEventListener("click", () => {
-      state.knob.ccw = [...p.ccw];
-      state.knob.press = [...p.press];
-      state.knob.cw = [...p.cw];
-      presetBox.querySelectorAll(".sidebar-item").forEach((b) => b.classList.toggle("active", b === btn));
-      syncKnobActionSelects();
-      renderKeyboard();
-    });
-    presetBox.appendChild(btn);
-  }
-
-  const choices = getKnobActionChoices();
-  for (const [selId, key] of [["knobActionCCW", "ccw"], ["knobActionPress", "press"], ["knobActionCW", "cw"]]) {
-    const sel = $(selId);
-    sel.innerHTML = "";
-    for (const c of choices) {
-      const opt = document.createElement("option");
-      opt.value = formatHexBytes(c.bytes);
-      opt.textContent = c.label;
-      sel.appendChild(opt);
-    }
-    const curHex = formatHexBytes(state.knob[key]);
-    if (![...sel.options].some((o) => o.value === curHex)) {
-      const opt = document.createElement("option");
-      opt.value = curHex;
-      opt.textContent = `${describeKeycode(state.knob[key], state.lang).full} (${curHex})`;
-      sel.appendChild(opt);
-    }
-    sel.value = curHex;
-  }
-
-  const totalSlots = dev.defaultHwKeymap.length || 126;
-  for (const [selId, key] of [["knobSlotCCW", "ccw"], ["knobSlotPress", "press"], ["knobSlotCW", "cw"]]) {
-    const sel = $(selId);
-    sel.innerHTML = "";
-    const noneOpt = document.createElement("option");
-    noneOpt.value = "";
-    noneOpt.textContent = t("knobSlotSelectNone");
-    sel.appendChild(noneOpt);
-
-    for (let hw = 0; hw < totalSlots; hw++) {
-      const defBytes = dev.defaultHwKeymap[hw] || [0x20, 0x00, 0x00];
-      const tag = dev.hwToUi.has(hw) ? "" : " ★";
-      const opt = document.createElement("option");
-      opt.value = String(hw);
-      opt.textContent = `#${hw} [${formatHexBytes(defBytes)}] ${describeKeycode(defBytes, state.lang).short || "Blank"}${tag}`;
-      sel.appendChild(opt);
-    }
-    sel.value = dev.knobSlots[key] !== null ? String(dev.knobSlots[key]) : "";
-  }
-}
-
-function syncKnobActionSelects() {
-  $("knobActionCCW").value = formatHexBytes(state.knob.ccw);
-  $("knobActionPress").value = formatHexBytes(state.knob.press);
-  $("knobActionCW").value = formatHexBytes(state.knob.cw);
 }
 
 /* ==================== BACKLIGHT EDITOR ==================== */
@@ -1021,7 +921,6 @@ async function pullFromDevice() {
   }
 
   syncConfigControls();
-  renderKnobControls();
   snapshotSavedKeymap();
   renderKeyboard();
   renderSelectedKeyPanel();
@@ -1219,7 +1118,6 @@ function importProfileJson(text) {
 
   syncConfigControls();
   renderMacroEditor();
-  renderKnobControls();
   updateUnsavedIndicator();
   renderKeyboard();
   renderSelectedKeyPanel();
@@ -1298,7 +1196,6 @@ function wireEvents() {
   $("mainTabs").querySelectorAll(".via-nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
-  $("knobWidget").addEventListener("click", () => switchTab("knob"));
 
   // Layer selector (VIA style 0 / 1 / 2)
   $("layerPills").querySelectorAll("button").forEach((btn) => {
@@ -1478,35 +1375,6 @@ function wireEvents() {
     }
   });
 
-  // Knob controls
-  for (const [selId, key] of [["knobActionCCW", "ccw"], ["knobActionPress", "press"], ["knobActionCW", "cw"]]) {
-    $(selId).addEventListener("change", (e) => {
-      state.knob[key] = e.target.value.split(" ").map((h) => parseInt(h, 16));
-      renderKeyboard();
-    });
-  }
-  for (const [selId, key] of [["knobSlotCCW", "ccw"], ["knobSlotPress", "press"], ["knobSlotCW", "cw"]]) {
-    $(selId).addEventListener("change", (e) => {
-      dev.knobSlots[key] = e.target.value === "" ? null : Number(e.target.value);
-      renderKnobControls();
-    });
-  }
-  $("btnJumpMatrix").addEventListener("click", () => {
-    switchTab("system");
-    switchSysSubTab("diag");
-  });
-  $("btnFlashKnob").addEventListener("click", async () => {
-    if (!dev.connected) return showToast(t("msgNeedConnect"), true);
-    const hasSlot = dev.knobSlots.ccw !== null || dev.knobSlots.press !== null || dev.knobSlots.cw !== null;
-    if (!hasSlot) return showToast(t("msgKnobNoSlot"), true);
-    try {
-      await dev.writeAllLayers(buildAllHwLayersForFlash());
-      showToast(t("msgSavedKeymap"));
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
   // Lighting sidebar & controls
   $("lightSubTabs").querySelectorAll(".sidebar-item").forEach((btn) => {
     btn.addEventListener("click", () => switchLightSubTab(btn.dataset.sub));
@@ -1599,6 +1467,10 @@ function wireEvents() {
 
   $("musicStyleSelect").addEventListener("change", (e) => {
     musicEngine.style = e.target.value;
+    if (e.target.value === "finger_cols") {
+      musicEngine.palette = "fingers";
+      $("musicPaletteSelect").value = "fingers";
+    }
   });
   $("musicPaletteSelect").addEventListener("change", (e) => {
     musicEngine.palette = e.target.value;
@@ -1700,7 +1572,6 @@ function wireEvents() {
     };
     syncConfigControls();
     renderMacroEditor();
-    renderKnobControls();
     renderKeyboard();
     renderSelectedKeyPanel();
     if (dev.connected) {

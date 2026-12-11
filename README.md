@@ -1,4 +1,4 @@
-# NT75 VIA — WebHID Configurator (Offline & Ghi Trực Tiếp)
+# NT75 Keymap Configurator (WebHID Offline & Ghi Trực Tiếp)
 
 Ứng dụng cấu hình bàn phím **Epomaker / Next Time 75 (Single Mode)** mã nguồn mở theo phong cách **usevia.app (VIA)**, chạy trực tiếp trên trình duyệt Chrome/Edge bằng **WebHID API**. Mọi cấu hình đều được **ghi trực tiếp vào bộ nhớ chip `EVision VS11K09A`** — không cần phần mềm chạy nền, không dùng AutoHotkey/`keyd`.
 

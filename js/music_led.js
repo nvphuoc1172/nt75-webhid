@@ -6,6 +6,7 @@ import { NT75_LAYOUT } from "./layout.js";
 
 export const MUSIC_STYLES = [
   { id: "spectrum", vi: "Sóng cột Equalizer (Chuẩn NT75 Pro)", en: "Spectrum Equalizer Bars (NT75 Pro)" },
+  { id: "finger_cols", vi: "Cột xiên 10 ngón (Touch Typing)", en: "10-Finger Slanted Columns" },
   { id: "mirror", vi: "Sóng đối xứng từ giữa", en: "Center Mirror Wave" },
   { id: "pulse", vi: "Nhịp Bass toàn bàn phím", en: "Full Keyboard Beat Pulse" },
   { id: "ripple", vi: "Sóng lan tỏa theo nhịp", en: "Beat Radial Ripple" },
@@ -15,12 +16,53 @@ export const MUSIC_STYLES = [
 
 export const MUSIC_PALETTES = [
   { id: "rainbow", vi: "Cầu vồng (Rainbow)", en: "Rainbow Spectrum" },
+  { id: "fingers", vi: "Màu 10 ngón tay (Chuẩn mẫu)", en: "10-Finger Chart Colors" },
   { id: "custom", vi: "2 màu (Tiền cảnh / Nền)", en: "Custom Foreground / Background" },
   { id: "cyber", vi: "Cyber Neon (Hồng → Xanh)", en: "Cyber Neon (Pink → Cyan)" },
   { id: "fire", vi: "Lửa Sunset (Đỏ → Vàng)", en: "Sunset Fire (Red → Yellow)" },
   { id: "ocean", vi: "Đại dương (Xanh → Ngọc)", en: "Deep Ocean (Blue → Aqua)" },
   { id: "emerald", vi: "Ma trận (Xanh lá → Lam)", en: "Matrix (Green → Teal)" },
 ];
+
+// 10-Finger Touch Typing slanted column colors (Zones 0..7 + Zone 8 Thumbs/Spacebar)
+export const FINGER_COLUMN_COLORS = [
+  { r: 255, g: 24, b: 36 },   // 0: Left Pinky  (Red)
+  { r: 255, g: 168, b: 0 },   // 1: Left Ring   (Orange-Yellow)
+  { r: 36, g: 215, b: 82 },   // 2: Left Middle (Green)
+  { r: 0, g: 185, b: 255 },   // 3: Left Index  (Cyan)
+  { r: 42, g: 92, b: 255 },   // 4: Right Index (Royal Blue)
+  { r: 105, g: 220, b: 255 }, // 5: Right Middle(Sky Blue)
+  { r: 255, g: 230, b: 55 },  // 6: Right Ring  (Yellow)
+  { r: 120, g: 245, b: 145 }, // 7: Right Pinky (Mint Green)
+  { r: 180, g: 198, b: 255 }, // 8: Thumbs / Spacebar (Periwinkle)
+];
+
+// Exact uiIndex -> 10-finger slanted column zone (0..7 = 8 slanted columns, 8 = Spacebar)
+export const FINGER_COLUMN_MAP = {
+  // Col 0: Left Pinky (Red) — Esc, F1, `, 1, Tab, Q, Caps, A, LShift, Z, LCtrl, Win, Alt
+  0: 0, 1: 0, 21: 0, 22: 0, 42: 0, 43: 0, 63: 0, 64: 0, 84: 0, 85: 0, 105: 0, 106: 0, 107: 0,
+  // Col 1: Left Ring (Orange) — F2, 2, W, S, X
+  2: 1, 23: 1, 44: 1, 65: 1, 86: 1,
+  // Col 2: Left Middle (Green) — F3, 3, E, D, C
+  3: 2, 24: 2, 45: 2, 66: 2, 87: 2,
+  // Col 3: Left Index (Cyan) — F4, F5, 4, 5, R, T, F, G, V, B
+  4: 3, 5: 3, 25: 3, 26: 3, 46: 3, 47: 3, 67: 3, 68: 3, 88: 3, 89: 3,
+  // Col 4: Right Index (Royal Blue) — F6, F7, 6, 7, Y, U, H, J, N, M
+  6: 4, 7: 4, 27: 4, 28: 4, 48: 4, 49: 4, 69: 4, 70: 4, 90: 4, 91: 4,
+  // Col 5: Right Middle (Sky Blue) — F8, 8, I, K, ,
+  8: 5, 29: 5, 50: 5, 71: 5, 92: 5,
+  // Col 6: Right Ring (Yellow) — F9, 9, O, L, .
+  9: 6, 30: 6, 51: 6, 72: 6, 93: 6,
+  // Col 7: Right Pinky (Mint Green) — F10..PrtSc, 0..Bksp, Del, P..\, PgUp, ;..Enter, PgDn, /..End, RAlt..Right
+  10: 7, 11: 7, 12: 7, 13: 7,
+  31: 7, 32: 7, 33: 7, 34: 7, 56: 7,
+  52: 7, 53: 7, 54: 7, 55: 7, 37: 7,
+  73: 7, 74: 7, 75: 7, 58: 7,
+  94: 7, 95: 7, 96: 7, 57: 7,
+  109: 7, 110: 7, 112: 7, 113: 7, 114: 7, 115: 7,
+  // Zone 8: Thumbs (Periwinkle) — Space
+  108: 8,
+};
 
 function clamp255(v) {
   return v < 0 ? 0 : v > 255 ? 255 : v | 0;
@@ -94,7 +136,11 @@ export class MusicLedEngine {
       const dx = (cx - 8.125) / 8.125;
       const dy = (k.row - 2.5) / 2.5;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      return { uiIndex: k.uiIndex, row: k.row, nx, ny, col, dist };
+      const fingerCol = FINGER_COLUMN_MAP[k.uiIndex] ?? 7;
+      // Columns 1..6 sit above Spacebar (rows 4..0), while columns 0 & 7 span rows 5..0
+      const maxRowForCol = fingerCol === 0 || fingerCol === 7 ? 5 : 4;
+      const fingerRowFromBottom = fingerCol === 8 ? 0 : Math.max(0, Math.min(1, (maxRowForCol - k.row) / maxRowForCol));
+      return { uiIndex: k.uiIndex, row: k.row, nx, ny, col, dist, fingerCol, fingerRowFromBottom };
     });
   }
 
@@ -128,8 +174,8 @@ export class MusicLedEngine {
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = this.smoothing;
-    analyser.minDecibels = -85;
-    analyser.maxDecibels = -18;
+    analyser.minDecibels = -72;
+    analyser.maxDecibels = -15;
 
     try {
       if (source === "system") {
@@ -365,17 +411,21 @@ export class MusicLedEngine {
     const bins = this.freqData.length; // 512 bins (~0..22kHz)
     // Logarithmic band edges from ~40Hz (bin 1) up to ~14kHz (bin ~320)
     const edges = [1, 2, 3, 5, 7, 10, 14, 19, 26, 36, 50, 68, 92, 125, 170, 230, Math.min(bins - 1, 320)];
+    const noiseGate = 0.08;
     for (let b = 0; b < 16; b++) {
       const start = edges[b];
       const end = Math.max(start + 1, edges[b + 1]);
       let sum = 0;
       for (let i = start; i < end; i++) sum += this.freqData[i];
-      // Slight treble lift so high-frequency columns dance nicely too
-      const lift = 0.9 + (b / 15) * 0.45;
-      const val = Math.min(1, (sum / (end - start) / 255) * this.sensitivity * lift);
-      this.bands[b] = val;
-      if (val > this.peaks[b]) this.peaks[b] = val;
-      else this.peaks[b] = Math.max(0, this.peaks[b] - 0.022);
+      const rawNorm = sum / (end - start) / 255;
+      // Strict noise gate so silence / idle loopback drops cleanly to 0
+      const gated = rawNorm <= noiseGate ? 0 : (rawNorm - noiseGate) / (1 - noiseGate);
+      // Slight treble lift + contrast curve for punchy, tall EQ columns
+      const lift = 0.92 + (b / 15) * 0.45;
+      const val = gated <= 0 ? 0 : Math.min(1, Math.pow(gated, 1.15) * this.sensitivity * lift);
+      this.bands[b] = val < 0.015 ? 0 : val;
+      if (this.bands[b] > this.peaks[b]) this.peaks[b] = this.bands[b];
+      else this.peaks[b] = Math.max(0, this.peaks[b] - 0.028);
     }
 
     const bass = (this.bands[0] + this.bands[1] + this.bands[2]) / 3;
@@ -396,9 +446,11 @@ export class MusicLedEngine {
     }
   }
 
-  _paletteColor(pos01, intensity01) {
+  _paletteColor(pos01, intensity01, fingerCol = -1) {
     let base;
-    if (this.palette === "custom") {
+    if (this.palette === "fingers" && fingerCol >= 0 && fingerCol < FINGER_COLUMN_COLORS.length) {
+      base = FINGER_COLUMN_COLORS[fingerCol];
+    } else if (this.palette === "custom") {
       base = this.fgColor;
     } else if (this.palette === "cyber") {
       base = lerpRgb({ r: 255, g: 20, b: 147 }, { r: 0, g: 229, b: 255 }, pos01);
@@ -451,34 +503,58 @@ export class MusicLedEngine {
       let colorPos = k.nx;
 
       if (this.style === "spectrum") {
-        // Classic NT75 Pro EQ bars: row 5 (bottom) -> row 0 (top)
+        // Classic NT75 Pro EQ bars: row 5 (bottom) -> row 0 (top), strictly 0 when silent
         const level = this.bands[k.col];
-        const rowFromBottom = (5 - k.row) / 5; // 0 at bottom, 1 at top
+        const rowThreshold = (5 - k.row + 0.35) / 5.35; // > 0 even for bottom row
         const height = level * 1.15;
-        if (rowFromBottom <= height) {
-          intensity = Math.min(1, 0.45 + (height - rowFromBottom) * 1.6);
+        if (level > 0.02 && height >= rowThreshold) {
+          intensity = Math.min(1, 0.55 + (height - rowThreshold) * 1.8);
         } else {
           // Soft peak-hold dot
           const peakPos = this.peaks[k.col];
-          if (Math.abs(rowFromBottom - peakPos) < 0.14 && peakPos > 0.12) {
+          if (peakPos > 0.12 && Math.abs(rowThreshold - peakPos) < 0.13) {
             intensity = 0.85;
           }
         }
-        colorPos = this.palette === "fire" ? rowFromBottom : k.nx;
+        colorPos = this.palette === "fire" ? rowThreshold : k.nx;
+      } else if (this.style === "finger_cols") {
+        // 10-Finger slanted columns: 8 diagonal frequency bars + Spacebar thumb pulse, strictly 0 when silent
+        if (k.fingerCol === 8) {
+          const e = bass * 0.85 + avgEnergy * 0.45;
+          intensity = e > 0.03 ? Math.min(1, e) : 0;
+          colorPos = 0.5;
+        } else {
+          const b0 = k.fingerCol * 2;
+          const b1 = Math.min(15, b0 + 1);
+          const level = (this.bands[b0] + this.bands[b1]) * 0.5;
+          const maxRow = k.fingerCol === 0 || k.fingerCol === 7 ? 5 : 4;
+          const rowThreshold = (maxRow - k.row + 0.35) / (maxRow + 0.35); // > 0 even for bottom row
+          const height = level * 1.18;
+          if (level > 0.02 && height >= rowThreshold) {
+            intensity = Math.min(1, 0.55 + (height - rowThreshold) * 1.8);
+          } else {
+            const peakPos = Math.max(this.peaks[b0], this.peaks[b1]);
+            if (peakPos > 0.12 && Math.abs(rowThreshold - peakPos) < 0.15) {
+              intensity = 0.85;
+            }
+          }
+          colorPos = this.palette === "fire" ? rowThreshold : k.fingerCol / 7;
+        }
       } else if (this.style === "mirror") {
         // Symmetrical center-out waveform
         const symDist = Math.abs(k.nx - 0.5) * 2; // 0 at center, 1 at edges
         const bandIdx = Math.min(15, Math.floor(symDist * 15));
         const level = this.bands[bandIdx];
         const vDist = Math.abs(k.ny - 0.5) * 2; // 0 at middle rows, 1 at top/bottom
-        if (vDist <= level * 1.2) {
-          intensity = Math.min(1, 0.35 + (level * 1.2 - vDist) * 1.5);
+        if (level > 0.02 && vDist <= level * 1.2) {
+          intensity = Math.min(1, 0.4 + (level * 1.2 - vDist) * 1.5);
         }
         colorPos = symDist;
       } else if (this.style === "pulse") {
         // Whole keyboard pulses with bass + slight horizontal wave
         const wave = 0.85 + 0.15 * Math.sin(k.nx * Math.PI * 2 + this.hueShift * 0.05);
-        intensity = Math.min(1, (bass * 0.85 + avgEnergy * 0.45) * wave);
+        const e = (bass * 0.85 + avgEnergy * 0.45) * wave;
+        intensity = e > 0.03 ? Math.min(1, e) : 0;
         colorPos = (k.nx * 0.5 + bass * 0.5) % 1;
       } else if (this.style === "ripple") {
         // Expanding glowing rings from center on beats
@@ -489,22 +565,23 @@ export class MusicLedEngine {
             ringSum = Math.max(ringSum, (1 - delta / 0.28) * rp.power);
           }
         }
-        intensity = Math.min(1, Math.max(ringSum, bass * 0.22 * (1 - Math.min(1, k.dist * 0.7))));
+        const ambient = bass > 0.04 ? bass * 0.22 * (1 - Math.min(1, k.dist * 0.7)) : 0;
+        intensity = Math.min(1, Math.max(ringSum, ambient));
         colorPos = Math.min(1, k.dist * 0.8);
       } else if (this.style === "vu") {
         // Classic horizontal left-to-right VU bar
-        const vu = Math.min(1, avgEnergy * 1.45);
-        if (k.nx <= vu) {
+        const vu = avgEnergy > 0.02 ? Math.min(1, avgEnergy * 1.45) : 0;
+        if (vu > 0.03 && k.nx <= vu) {
           intensity = Math.min(1, 0.55 + (vu - k.nx) * 1.5);
         }
         colorPos = k.nx;
       } else if (this.style === "sparkle") {
         const sp = this.sparkles.get(k.uiIndex);
-        intensity = sp ? sp.life : bass * 0.18;
+        intensity = sp ? sp.life : (bass > 0.04 ? bass * 0.18 : 0);
         colorPos = sp ? sp.pos : k.nx;
       }
 
-      out[k.uiIndex] = this._paletteColor(colorPos, intensity);
+      out[k.uiIndex] = this._paletteColor(colorPos, intensity, k.fingerCol);
     }
 
     return out;

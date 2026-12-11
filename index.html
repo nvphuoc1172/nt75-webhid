@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NT75 WebHID Configurator (Offline)</title>
+  <title>NT75 Keymap Configurator (WebHID Offline)</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -20,7 +20,6 @@
     <nav class="via-nav" id="mainTabs">
       <button class="via-nav-btn active" data-tab="keymap">⌨️ <span data-i18n="navKeymap">Keymap</span></button>
       <button class="via-nav-btn" data-tab="macros">⚡ <span data-i18n="navMacros">Macro</span></button>
-      <button class="via-nav-btn" data-tab="knob">🎛️ <span data-i18n="navKnob">Núm xoay</span></button>
       <button class="via-nav-btn" data-tab="backlight">💡 <span data-i18n="navBacklight">Đèn nền</span></button>
       <button class="via-nav-btn" data-tab="system">⚙️ <span data-i18n="navSystem">Hệ thống</span></button>
     </nav>
@@ -76,12 +75,7 @@
     </div>
 
     <div class="keyboard-scroll">
-      <div id="keyboardChassis" class="keyboard-chassis">
-        <div id="knobWidget" class="knob-widget" title="Rotary Knob">
-          <span>KNOB</span>
-          <small id="knobWidgetSub">Vol/Mute</small>
-        </div>
-      </div>
+      <div id="keyboardChassis" class="keyboard-chassis"></div>
     </div>
   </section>
 
@@ -196,54 +190,7 @@
       </div>
     </div>
 
-    <!-- ========== TAB 3: KNOB ========== -->
-    <div id="panel-knob" class="via-panel">
-      <aside class="via-sidebar">
-        <div class="muted" style="padding:4px 10px 6px; font-weight:700; font-size:11px; text-transform:uppercase;" data-i18n="knobPresetsTitle">Cấu hình mẫu</div>
-        <div id="knobPresetList" style="display:flex; flex-direction:column; gap:4px;"></div>
-
-        <div class="sidebar-card">
-          <strong style="font-size:12px;" data-i18n="knobSlotTitle">Slot phần cứng MCU</strong>
-          <label class="muted" style="font-size:11px;" data-i18n="knobCCW">Xoay trái ↺</label>
-          <select id="knobSlotCCW" style="font-size:11px; padding:4px;"></select>
-          <label class="muted" style="font-size:11px;" data-i18n="knobPress">Nhấn ●</label>
-          <select id="knobSlotPress" style="font-size:11px; padding:4px;"></select>
-          <label class="muted" style="font-size:11px;" data-i18n="knobCW">Xoay phải ↻</label>
-          <select id="knobSlotCW" style="font-size:11px; padding:4px;"></select>
-          <button id="btnJumpMatrix" class="btn btn-sm" style="margin-top:4px;" data-i18n="knobInspectBtn">Mở Ma trận phần cứng</button>
-        </div>
-      </aside>
-
-      <div class="via-main">
-        <div>
-          <h2 style="font-size:16px;" data-i18n="knobTitle">Tùy chỉnh Núm xoay (Rotary Encoder)</h2>
-          <p class="muted" data-i18n="knobSubtitle">Chọn nhanh cấu hình mẫu hoặc gán chức năng riêng cho Xoay trái, Nhấn nút, Xoay phải.</p>
-        </div>
-
-        <div id="knobStatusBanner" class="alert alert-warn"></div>
-
-        <div class="knob-grid">
-          <div class="card">
-            <h3 data-i18n="knobCCW">Xoay trái (↺)</h3>
-            <select id="knobActionCCW"></select>
-          </div>
-          <div class="card">
-            <h3 data-i18n="knobPress">Nhấn núm xoay (●)</h3>
-            <select id="knobActionPress"></select>
-          </div>
-          <div class="card">
-            <h3 data-i18n="knobCW">Xoay phải (↻)</h3>
-            <select id="knobActionCW"></select>
-          </div>
-        </div>
-
-        <div>
-          <button id="btnFlashKnob" class="btn btn-primary" data-i18n="knobFlashBtn">Lưu cấu hình Núm xoay xuống phím</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ========== TAB 4: LIGHTING ========== -->
+    <!-- ========== TAB 3: LIGHTING ========== -->
     <div id="panel-backlight" class="via-panel">
       <aside class="via-sidebar" id="lightSubTabs">
         <button class="sidebar-item active" data-sub="effects" data-i18n="sideLightEffects">Hiệu ứng RGB</button>

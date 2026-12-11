@@ -127,16 +127,46 @@ NT75_KEYS = [
     (115, 5, 15.15, 1.00, b"\x20\x00\x4f"),
 ]
 
-STYLES = ["spectrum", "mirror", "pulse", "ripple", "vu", "sparkle"]
+STYLES = ["spectrum", "finger_cols", "mirror", "pulse", "ripple", "vu", "sparkle"]
 STYLE_LABELS = {
-    "spectrum": "1: Sóng cột EQ",
-    "mirror":   "2: Đối xứng giữa",
-    "pulse":    "3: Nhịp Bass",
-    "ripple":   "4: Sóng lan tỏa",
-    "vu":       "5: Thanh VU ngang",
-    "sparkle":  "6: Lấp lánh",
+    "spectrum":    "1: Sóng cột EQ",
+    "finger_cols": "2: Cột 10 ngón",
+    "mirror":      "3: Đối xứng giữa",
+    "pulse":       "4: Nhịp Bass",
+    "ripple":      "5: Sóng lan tỏa",
+    "vu":          "6: Thanh VU ngang",
+    "sparkle":     "7: Lấp lánh",
 }
-PALETTES = ["rainbow", "cyber", "fire", "ocean", "emerald", "custom"]
+PALETTES = ["rainbow", "fingers", "cyber", "fire", "ocean", "emerald", "custom"]
+
+FINGER_COLUMN_COLORS = [
+    (255, 24, 36),    # 0: Left Pinky  (Red)
+    (255, 168, 0),    # 1: Left Ring   (Orange-Yellow)
+    (36, 215, 82),    # 2: Left Middle (Green)
+    (0, 185, 255),    # 3: Left Index  (Cyan)
+    (42, 92, 255),    # 4: Right Index (Royal Blue)
+    (105, 220, 255),  # 5: Right Middle(Sky Blue)
+    (255, 230, 55),   # 6: Right Ring  (Yellow)
+    (120, 245, 145),  # 7: Right Pinky (Mint Green)
+    (180, 198, 255),  # 8: Thumbs / Spacebar (Periwinkle)
+]
+
+FINGER_COLUMN_MAP = {
+    0: 0, 1: 0, 21: 0, 22: 0, 42: 0, 43: 0, 63: 0, 64: 0, 84: 0, 85: 0, 105: 0, 106: 0, 107: 0,
+    2: 1, 23: 1, 44: 1, 65: 1, 86: 1,
+    3: 2, 24: 2, 45: 2, 66: 2, 87: 2,
+    4: 3, 5: 3, 25: 3, 26: 3, 46: 3, 47: 3, 67: 3, 68: 3, 88: 3, 89: 3,
+    6: 4, 7: 4, 27: 4, 28: 4, 48: 4, 49: 4, 69: 4, 70: 4, 90: 4, 91: 4,
+    8: 5, 29: 5, 50: 5, 71: 5, 92: 5,
+    9: 6, 30: 6, 51: 6, 72: 6, 93: 6,
+    10: 7, 11: 7, 12: 7, 13: 7,
+    31: 7, 32: 7, 33: 7, 34: 7, 56: 7,
+    52: 7, 53: 7, 54: 7, 55: 7, 37: 7,
+    73: 7, 74: 7, 75: 7, 58: 7,
+    94: 7, 95: 7, 96: 7, 57: 7,
+    109: 7, 110: 7, 112: 7, 113: 7, 114: 7, 115: 7,
+    108: 8,
+}
 
 
 def clamp255(v):
@@ -298,8 +328,11 @@ class NT75Hid:
             dx = (cx - 8.125) / 8.125
             dy = (row - 2.5) / 2.5
             dist = math.sqrt(dx * dx + dy * dy)
+            fcol = FINGER_COLUMN_MAP.get(ui, 7)
+            max_row = 5.0 if fcol in (0, 7) else 4.0
+            frow = 0.0 if fcol == 8 else max(0.0, min(1.0, (max_row - row) / max_row))
             self.led_keys.append(
-                {"led": led, "row": row, "nx": nx, "ny": ny, "col": col, "dist": dist}
+                {"led": led, "row": row, "nx": nx, "ny": ny, "col": col, "dist": dist, "fcol": fcol, "frow": frow}
             )
         return len(self.led_keys)
 
@@ -473,24 +506,26 @@ class VisualizerEngine:
     def _compute_bands(self, samples):
         if np is None:
             return
-        # Windowed FFT -> dB scale matching Web Audio AnalyserNode (-85dB .. -18dB)
+        # Windowed FFT -> dB scale with strict silence gate (-72dB .. -15dB)
         spec = np.abs(np.fft.rfft(samples * self.window)) / (len(samples) * 0.5)
         db = 20.0 * np.log10(spec + 1e-7)
-        norm = np.clip((db + 82.0) / 62.0, 0.0, 1.0)
+        norm = np.clip((db + 72.0) / 57.0, 0.0, 1.0)
 
         sm = max(0.1, min(0.92, self.smoothing))
+        noise_gate = 0.08
         for b in range(16):
             s = self.BAND_EDGES[b]
             e = max(s + 1, min(len(norm), self.BAND_EDGES[b + 1]))
             raw_v = float(np.mean(norm[s:e]))
-            lift = 0.92 + (b / 15.0) * 0.50
-            target = min(1.0, raw_v * self.sensitivity * lift)
+            gated = 0.0 if raw_v <= noise_gate else (raw_v - noise_gate) / (1.0 - noise_gate)
+            lift = 0.92 + (b / 15.0) * 0.45
+            target = 0.0 if gated <= 0.0 else min(1.0, (gated ** 1.15) * self.sensitivity * lift)
             val = self.bands[b] * sm + target * (1.0 - sm)
-            self.bands[b] = val
-            if val > self.peaks[b]:
-                self.peaks[b] = val
+            self.bands[b] = 0.0 if val < 0.015 else val
+            if self.bands[b] > self.peaks[b]:
+                self.peaks[b] = self.bands[b]
             else:
-                self.peaks[b] = max(0.0, self.peaks[b] - 0.025)
+                self.peaks[b] = max(0.0, self.peaks[b] - 0.028)
 
         bass = (self.bands[0] + self.bands[1] + self.bands[2]) / 3.0
         if bass - self.prev_bass > 0.13 and bass > 0.42:
@@ -508,9 +543,11 @@ class VisualizerEngine:
                 new_ripples.append([r, hue, pwr])
         self.ripples = new_ripples
 
-    def _palette_rgb(self, pos01, intensity01):
+    def _palette_rgb(self, pos01, intensity01, fcol=-1):
         pal = self.palette
-        if pal == "custom":
+        if pal == "fingers" and 0 <= fcol < len(FINGER_COLUMN_COLORS):
+            base = FINGER_COLUMN_COLORS[fcol]
+        elif pal == "custom":
             base = self.fg_color
         elif pal == "cyber":
             base = lerp_rgb((255, 20, 147), (0, 229, 255), pos01)
@@ -564,15 +601,35 @@ class VisualizerEngine:
 
             if style == "spectrum":
                 level = self.bands[k["col"]]
-                row_from_bottom = (5.0 - k["row"]) / 5.0
-                height = level * 1.18
-                if row_from_bottom <= height:
-                    intensity = min(1.0, 0.45 + (height - row_from_bottom) * 1.6)
+                row_thr = (5.0 - k["row"] + 0.35) / 5.35
+                height = level * 1.15
+                if level > 0.02 and height >= row_thr:
+                    intensity = min(1.0, 0.55 + (height - row_thr) * 1.8)
                 else:
                     peak = self.peaks[k["col"]]
-                    if abs(row_from_bottom - peak) < 0.14 and peak > 0.12:
+                    if peak > 0.12 and abs(row_thr - peak) < 0.13:
                         intensity = 0.85
-                color_pos = row_from_bottom if self.palette == "fire" else k["nx"]
+                color_pos = row_thr if self.palette == "fire" else k["nx"]
+            elif style == "finger_cols":
+                fcol = k["fcol"]
+                if fcol == 8:
+                    e = bass * 0.85 + avg_e * 0.45
+                    intensity = min(1.0, e) if e > 0.03 else 0.0
+                    color_pos = 0.5
+                else:
+                    b0 = fcol * 2
+                    b1 = min(15, b0 + 1)
+                    level = (self.bands[b0] + self.bands[b1]) * 0.5
+                    max_r = 5.0 if fcol in (0, 7) else 4.0
+                    row_thr = (max_r - k["row"] + 0.35) / (max_r + 0.35)
+                    height = level * 1.18
+                    if level > 0.02 and height >= row_thr:
+                        intensity = min(1.0, 0.55 + (height - row_thr) * 1.8)
+                    else:
+                        peak = max(self.peaks[b0], self.peaks[b1])
+                        if peak > 0.12 and abs(row_thr - peak) < 0.15:
+                            intensity = 0.85
+                    color_pos = row_thr if self.palette == "fire" else fcol / 7.0
             elif style == "mirror":
                 sym_dist = abs(k["nx"] - 0.5) * 2.0
                 b_idx = min(15, int(sym_dist * 15))
@@ -603,7 +660,7 @@ class VisualizerEngine:
                 intensity = sp[0] if sp else bass * 0.18
                 color_pos = sp[1] if sp else k["nx"]
 
-            r, g, b = self._palette_rgb(color_pos, intensity)
+            r, g, b = self._palette_rgb(color_pos, intensity, k["fcol"])
             off = k["led"] * 3
             buf[off] = r
             buf[off + 1] = g
@@ -684,7 +741,7 @@ def main():
         print(f" NT75 Music Reactive LED — Độc lập, 100% Offline, 0 cổng mạng")
         print(f" Thiết bị : {dev_path} ({mapped} phím LED • CMD 0x12 / CMD 0x13)")
         print(f" Nguồn    : {audio.source_desc}")
-        print(" Phím tắt : [1-6] Đổi kiểu | [p] Đổi màu | [b] Nền | [+/-] Nhạy | [[/]] Sáng | [q] Thoát")
+        print(" Phím tắt : [1-7] Đổi kiểu | [p] Đổi màu | [b] Nền | [+/-] Nhạy | [[/]] Sáng | [q] Thoát")
         print("=================================================================")
 
         if is_tty:
@@ -707,8 +764,10 @@ def main():
                 ch = sys.stdin.read(1)
                 if ch in ("q", "Q", "\x03"):
                     break
-                elif ch in "123456":
+                elif ch in "1234567":
                     viz.style = STYLES[int(ch) - 1]
+                    if viz.style == "finger_cols":
+                        viz.palette = "fingers"
                 elif ch in ("p", "P"):
                     viz.palette = PALETTES[(PALETTES.index(viz.palette) + 1) % len(PALETTES)]
                 elif ch in ("b", "B"):

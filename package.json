@@ -1,0 +1,23 @@
+{
+  "name": "nt75-webhid",
+  "version": "1.0.0",
+  "description": "Offline VIA-style WebHID configurator for Epomaker / Next Time 75 (EVision VS11K09A)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python serve-local.py 8765",
+    "dev": "python serve-local.py 8765",
+    "layers": "python nt75-layer-switch.py",
+    "music": "python nt75-music.py"
+  },
+  "keywords": [
+    "nt75",
+    "next-time-75",
+    "epomaker",
+    "webhid",
+    "keymap",
+    "evision",
+    "keyboard",
+    "via"
+  ]
+}

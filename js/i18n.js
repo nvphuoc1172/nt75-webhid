@@ -4,7 +4,7 @@
  */
 export const I18N = {
   vi: {
-    appTitle: "NT75 VIA Configurator",
+    appTitle: "NT75 Keymap Configurator",
     securityBadge: "Ghi trực tiếp vào chip • 0 cổng nền • 100% Offline",
     connectBtn: "Kết nối NT75 (WebHID)",
     disconnectBtn: "Ngắt kết nối",
@@ -165,7 +165,7 @@ export const I18N = {
   },
 
   en: {
-    appTitle: "NT75 VIA Configurator",
+    appTitle: "NT75 Keymap Configurator",
     securityBadge: "Direct Onboard Flash • 0 Background Ports • 100% Offline",
     connectBtn: "Connect NT75 (WebHID)",
     disconnectBtn: "Disconnect",

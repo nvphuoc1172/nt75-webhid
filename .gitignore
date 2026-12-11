@@ -4,3 +4,7 @@ __pycache__/
 Thumbs.db
 nt75_custom.json
 *.log
+node_modules/
+_site/
+.vscode/
+.idea/

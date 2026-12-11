@@ -5,6 +5,7 @@ Thumbs.db
 nt75_custom.json
 *.log
 node_modules/
+dist/
 _site/
 .vscode/
 .idea/

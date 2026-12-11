@@ -1,14 +1,82 @@
 {
   "name": "nt75-webhid",
   "version": "1.0.0",
-  "description": "Offline VIA-style WebHID configurator for Epomaker / Next Time 75 (EVision VS11K09A)",
+  "description": "Offline WebHID configurator for Epomaker / Next Time 75 (EVision VS11K09A)",
   "private": true,
   "type": "module",
+  "main": "electron/main.cjs",
+  "author": "nvphuoc1172",
   "scripts": {
     "start": "python serve-local.py 8765",
     "dev": "python serve-local.py 8765",
     "layers": "python nt75-layer-switch.py",
-    "music": "python nt75-music.py"
+    "music": "python nt75-music.py",
+    "electron": "electron .",
+    "dist:win": "electron-builder --win --x64",
+    "dist:linux": "electron-builder --linux --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.nvphuoc1172.nt75-keymap",
+    "productName": "NT75 Keymap Configurator",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.html",
+      "styles.css",
+      "js/**/*",
+      "electron/main.cjs",
+      "electron/preload.cjs",
+      "electron/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "electron/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "NT75-Keymap-Portable-${version}-win-x64.${ext}"
+    },
+    "linux": {
+      "icon": "electron/icon.png",
+      "category": "Utility",
+      "maintainer": "nvphuoc1172",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "electron/70-nt75.rules",
+          "to": "70-nt75.rules"
+        }
+      ]
+    }
   },
   "keywords": [
     "nt75",
@@ -18,6 +86,6 @@
     "keymap",
     "evision",
     "keyboard",
-    "via"
+    "electron"
   ]
 }

@@ -1591,14 +1591,7 @@ function wireEvents() {
 const TG_CODE_TO_LAYER = { F16: 0, F17: 1, F18: 2 };
 let activeHwLayer = 0;
 
-window.addEventListener("keydown", async (e) => {
-  const targetLayer = TG_CODE_TO_LAYER[e.code];
-  if (targetLayer === undefined) return;
-  const tag = e.target && e.target.id;
-  if (tag === "keyCaptureInput" || tag === "macroKeyCapture") return;
-  e.preventDefault();
-  if (e.repeat) return;
-
+async function handleTgLayerSwitch(targetLayer) {
   const nextLayer = targetLayer === 0 ? 0 : activeHwLayer === targetLayer ? 0 : targetLayer;
   activeHwLayer = nextLayer;
   setActiveLayer(nextLayer);
@@ -1610,7 +1603,24 @@ window.addEventListener("keydown", async (e) => {
       dev.log("SYS", `TG switch error: ${err.message}`);
     }
   }
+}
+
+window.addEventListener("keydown", async (e) => {
+  const targetLayer = TG_CODE_TO_LAYER[e.code];
+  if (targetLayer === undefined) return;
+  const tag = e.target && e.target.id;
+  if (tag === "keyCaptureInput" || tag === "macroKeyCapture") return;
+  e.preventDefault();
+  if (e.repeat) return;
+  await handleTgLayerSwitch(targetLayer);
 }, true);
+
+// In Electron Desktop App, globalShortcut forwards F16/F17/F18 even when minimized to System Tray
+if (window.nt75Desktop && typeof window.nt75Desktop.onGlobalTg === "function") {
+  window.nt75Desktop.onGlobalTg((targetLayer) => {
+    handleTgLayerSwitch(targetLayer);
+  });
+}
 
 // Bootstrap
 initDefaults();

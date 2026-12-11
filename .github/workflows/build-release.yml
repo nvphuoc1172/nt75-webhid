@@ -39,6 +39,12 @@ jobs:
       - name: Build Electron package
         run: npm run ${{ matrix.script }}
 
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum *.exe *.AppImage *.deb 2>/dev/null > "SHA256SUMS-${{ matrix.os }}.txt" || true
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -47,6 +53,7 @@ jobs:
             dist/*.exe
             dist/*.AppImage
             dist/*.deb
+            dist/SHA256SUMS-*.txt
           if-no-files-found: error
 
       - name: Publish to GitHub Release (on tag push)
@@ -57,3 +64,4 @@ jobs:
             dist/*.exe
             dist/*.AppImage
             dist/*.deb
+            dist/SHA256SUMS-*.txt

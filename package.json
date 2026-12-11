@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
+  "license": "MIT",
   "homepage": "https://github.com/nvphuoc1172/nt75-webhid",
   "author": "nvphuoc1172",
   "scripts": {

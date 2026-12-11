@@ -1,0 +1,512 @@
+/**
+ * NT75 Pro — Real-Time Music Reactive LED Engine (Web Audio API FFT + CMD 0x12)
+ * 100% Offline • Zero External Libraries • Supports System/Tab Audio, Microphone, and Built-in Test Beat
+ */
+import { NT75_LAYOUT } from "./layout.js";
+
+export const MUSIC_STYLES = [
+  { id: "spectrum", vi: "Sóng cột Equalizer (Chuẩn NT75 Pro)", en: "Spectrum Equalizer Bars (NT75 Pro)" },
+  { id: "mirror", vi: "Sóng đối xứng từ giữa", en: "Center Mirror Wave" },
+  { id: "pulse", vi: "Nhịp Bass toàn bàn phím", en: "Full Keyboard Beat Pulse" },
+  { id: "ripple", vi: "Sóng lan tỏa theo nhịp", en: "Beat Radial Ripple" },
+  { id: "vu", vi: "Thanh VU ngang (Trái → Phải)", en: "Horizontal VU Meter" },
+  { id: "sparkle", vi: "Lấp lánh theo giai điệu", en: "Rhythm Sparkle" },
+];
+
+export const MUSIC_PALETTES = [
+  { id: "rainbow", vi: "Cầu vồng (Rainbow)", en: "Rainbow Spectrum" },
+  { id: "custom", vi: "2 màu (Tiền cảnh / Nền)", en: "Custom Foreground / Background" },
+  { id: "cyber", vi: "Cyber Neon (Hồng → Xanh)", en: "Cyber Neon (Pink → Cyan)" },
+  { id: "fire", vi: "Lửa Sunset (Đỏ → Vàng)", en: "Sunset Fire (Red → Yellow)" },
+  { id: "ocean", vi: "Đại dương (Xanh → Ngọc)", en: "Deep Ocean (Blue → Aqua)" },
+  { id: "emerald", vi: "Ma trận (Xanh lá → Lam)", en: "Matrix (Green → Teal)" },
+];
+
+function clamp255(v) {
+  return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+}
+
+function hslToRgb(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return { r: clamp255((r + m) * 255), g: clamp255((g + m) * 255), b: clamp255((b + m) * 255) };
+}
+
+function lerpRgb(a, b, t) {
+  const k = Math.max(0, Math.min(1, t));
+  return {
+    r: clamp255(a.r + (b.r - a.r) * k),
+    g: clamp255(a.g + (b.g - a.g) * k),
+    b: clamp255(a.b + (b.b - a.b) * k),
+  };
+}
+
+export class MusicLedEngine {
+  constructor() {
+    this.running = false;
+    this.sourceType = null;
+    this.audioCtx = null;
+    this.analyser = null;
+    this.mediaStream = null;
+    this.synthTimer = null;
+    this.synthGain = null;
+    this.rafId = null;
+    this.worker = null;
+    this.fallbackTimer = null;
+
+    // User-tunable settings
+    this.style = "spectrum";
+    this.palette = "rainbow";
+    this.sensitivity = 1.4;
+    this.smoothing = 0.65;
+    this.targetFps = 25;
+    this.fgColor = { r: 224, g: 90, b: 109 };
+    this.bgColor = { r: 16, g: 36, b: 96 };
+    this.bgOff = true;
+    this.brightnessScale = 1.0;
+    this.demoAudioAudible = true;
+
+    // Internal FFT & animation state
+    this.freqData = null;
+    this.bands = new Float32Array(16);
+    this.peaks = new Float32Array(16);
+    this.ripples = [];
+    this.sparkles = new Map();
+    this.prevBass = 0;
+    this.hueShift = 0;
+    this.lastHwSendMs = 0;
+
+    // Precompute normalized coordinates for the 82 keys
+    this.keyCoords = NT75_LAYOUT.map((k) => {
+      const cx = k.x + k.w * 0.5;
+      const nx = Math.max(0, Math.min(1, cx / 16.25));
+      const ny = Math.max(0, Math.min(1, k.row / 5)); // 0=top row, 1=bottom row
+      const col = Math.min(15, Math.max(0, Math.floor(nx * 16)));
+      const dx = (cx - 8.125) / 8.125;
+      const dy = (k.row - 2.5) / 2.5;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      return { uiIndex: k.uiIndex, row: k.row, nx, ny, col, dist };
+    });
+  }
+
+  setDemoAudible(audible) {
+    this.demoAudioAudible = Boolean(audible);
+    if (this.synthGain && this.audioCtx) {
+      this.synthGain.gain.setTargetAtTime(this.demoAudioAudible ? 0.16 : 0.0, this.audioCtx.currentTime, 0.03);
+    }
+  }
+
+  setTargetFps(fps) {
+    this.targetFps = Math.max(5, Math.min(45, Number(fps) || 25));
+    const intervalMs = Math.round(1000 / this.targetFps);
+    if (this.worker) {
+      this.worker.postMessage({ cmd: "rate", intervalMs });
+    }
+  }
+
+  async start({ source = "demo", onFrame, onSpectrum, onStop }) {
+    this.stop();
+    this.sourceType = source;
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      throw new Error("Trình duyệt không hỗ trợ Web Audio API.");
+    }
+
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") await ctx.resume();
+
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = this.smoothing;
+    analyser.minDecibels = -85;
+    analyser.maxDecibels = -18;
+
+    try {
+      if (source === "system") {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+          throw new Error("Trình duyệt không hỗ trợ thu âm thanh hệ thống/tab (getDisplayMedia).");
+        }
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { width: 16, height: 16, frameRate: 1 },
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+          systemAudio: "include",
+        });
+        // Discard video track immediately — we only need audio
+        stream.getVideoTracks().forEach((vt) => {
+          vt.stop();
+          stream.removeTrack(vt);
+        });
+        const audioTracks = stream.getAudioTracks();
+        if (audioTracks.length === 0) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          throw new Error("Chưa bật ô 'Chia sẻ âm thanh' (Share audio) khi chọn tab hoặc màn hình.");
+        }
+        this.mediaStream = stream;
+        const srcNode = ctx.createMediaStreamSource(stream);
+        srcNode.connect(analyser);
+        audioTracks[0].addEventListener("ended", () => {
+          this.stop();
+          if (onStop) onStop();
+        });
+      } else if (source === "mic") {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error("Trình duyệt không hỗ trợ thu âm từ Micro.");
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+        });
+        this.mediaStream = stream;
+        const srcNode = ctx.createMediaStreamSource(stream);
+        srcNode.connect(analyser);
+      } else {
+        // Offline built-in Web Audio synthesizer beat (124 BPM) for instant testing
+        this._startDemoSynth(ctx, analyser);
+      }
+    } catch (err) {
+      ctx.close().catch(() => {});
+      throw err;
+    }
+
+    this.audioCtx = ctx;
+    this.analyser = analyser;
+    this.freqData = new Uint8Array(analyser.frequencyBinCount);
+    this.bands.fill(0);
+    this.peaks.fill(0);
+    this.ripples = [];
+    this.sparkles.clear();
+    this.running = true;
+    this.lastHwSendMs = 0;
+    let lastProcessMs = 0;
+    let lastColors = null;
+
+    const processAudioAndColors = (now) => {
+      if (!this.running || !this.analyser) return null;
+      this.analyser.smoothingTimeConstant = Math.max(0.1, Math.min(0.92, this.smoothing));
+      this.analyser.getByteFrequencyData(this.freqData);
+      this._computeBands();
+      lastColors = this._renderColors();
+      lastProcessMs = now;
+      return lastColors;
+    };
+
+    // Dedicated background Web Worker keeps CMD 0x12 streaming to NT75 even when tab is hidden/minimized!
+    const intervalMs = Math.round(1000 / Math.max(5, Math.min(45, this.targetFps)));
+    const onBackgroundTick = () => {
+      if (!this.running) return;
+      const now = performance.now();
+      const minInterval = 1000 / Math.max(5, Math.min(45, this.targetFps));
+      if (now - this.lastHwSendMs < minInterval * 0.85) return;
+      this.lastHwSendMs = now;
+      const hidden = typeof document !== "undefined" && document.hidden;
+      // Only recompute FFT here if rAF is paused (tab hidden) or hasn't run recently
+      const colors = hidden || !lastColors || now - lastProcessMs > 30 ? processAudioAndColors(now) : lastColors;
+      if (!colors) return;
+      if (!hidden && onSpectrum) onSpectrum(this.bands, this.peaks);
+      if (onFrame) onFrame(colors, true, hidden);
+    };
+
+    try {
+      this.worker = new Worker(new URL("./music_worker.js", import.meta.url));
+      this.worker.onmessage = onBackgroundTick;
+      this.worker.postMessage({ cmd: "start", intervalMs });
+    } catch (_) {
+      this.worker = null;
+      this.fallbackTimer = setInterval(onBackgroundTick, intervalMs);
+    }
+
+    // Smooth 60 FPS on-screen visual animation when tab is visible
+    const rafTick = (now) => {
+      if (!this.running) return;
+      if (typeof document === "undefined" || !document.hidden) {
+        const colors = processAudioAndColors(now);
+        if (colors) {
+          if (onSpectrum) onSpectrum(this.bands, this.peaks);
+          if (onFrame) onFrame(colors, false, false);
+        }
+      }
+      this.rafId = requestAnimationFrame(rafTick);
+    };
+
+    this.rafId = requestAnimationFrame(rafTick);
+  }
+
+  _startDemoSynth(ctx, analyser) {
+    const master = ctx.createGain();
+    master.gain.value = 1.0;
+    master.connect(analyser);
+
+    // Optional audible monitor so user can hear the beat while testing
+    const monitor = ctx.createGain();
+    monitor.gain.value = this.demoAudioAudible ? 0.16 : 0.0;
+    master.connect(monitor);
+    monitor.connect(ctx.destination);
+    this.synthGain = monitor;
+
+    const notes = [130.81, 164.81, 196.0, 261.63, 220.0, 196.0, 174.61, 146.83];
+    let step = 0;
+
+    const triggerStep = () => {
+      if (!this.audioCtx || this.audioCtx.state === "closed") return;
+      const now = ctx.currentTime;
+
+      // Kick drum on steps 0, 4, 8, 12
+      if (step % 4 === 0) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(145, now);
+        osc.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+        g.gain.setValueAtTime(0.95, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        osc.stop(now + 0.24);
+      }
+
+      // Snare / hi-hat noise burst on off-beats
+      if (step % 2 === 1) {
+        const len = Math.floor(ctx.sampleRate * (step % 4 === 2 ? 0.1 : 0.05));
+        const noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const ch = noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuf;
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = step % 4 === 3 ? 4200 : 1800;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.45, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        src.connect(hp);
+        hp.connect(g);
+        g.connect(master);
+        src.start(now);
+      }
+
+      // Melodic synth arp for mid/high FFT bands
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sawtooth";
+      const freq = notes[step % notes.length] * (step % 8 >= 4 ? 2 : 1);
+      osc.frequency.setValueAtTime(freq, now);
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(2800, now);
+      lp.frequency.exponentialRampToValueAtTime(500, now + 0.16);
+      g.gain.setValueAtTime(0.32, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(master);
+      osc.start(now);
+      osc.stop(now + 0.19);
+
+      step = (step + 1) % 16;
+    };
+
+    triggerStep();
+    this.synthTimer = setInterval(triggerStep, 121); // ~124 BPM 16th notes
+  }
+
+  stop() {
+    this.running = false;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.worker) {
+      try {
+        this.worker.postMessage({ cmd: "stop" });
+        this.worker.terminate();
+      } catch (_) {}
+      this.worker = null;
+    }
+    if (this.fallbackTimer !== null) {
+      clearInterval(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
+    if (this.synthTimer !== null) {
+      clearInterval(this.synthTimer);
+      this.synthTimer = null;
+    }
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach((tr) => tr.stop());
+      this.mediaStream = null;
+    }
+    if (this.audioCtx) {
+      this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
+    this.analyser = null;
+    this.synthGain = null;
+    this.sourceType = null;
+  }
+
+  _computeBands() {
+    const bins = this.freqData.length; // 512 bins (~0..22kHz)
+    // Logarithmic band edges from ~40Hz (bin 1) up to ~14kHz (bin ~320)
+    const edges = [1, 2, 3, 5, 7, 10, 14, 19, 26, 36, 50, 68, 92, 125, 170, 230, Math.min(bins - 1, 320)];
+    for (let b = 0; b < 16; b++) {
+      const start = edges[b];
+      const end = Math.max(start + 1, edges[b + 1]);
+      let sum = 0;
+      for (let i = start; i < end; i++) sum += this.freqData[i];
+      // Slight treble lift so high-frequency columns dance nicely too
+      const lift = 0.9 + (b / 15) * 0.45;
+      const val = Math.min(1, (sum / (end - start) / 255) * this.sensitivity * lift);
+      this.bands[b] = val;
+      if (val > this.peaks[b]) this.peaks[b] = val;
+      else this.peaks[b] = Math.max(0, this.peaks[b] - 0.022);
+    }
+
+    const bass = (this.bands[0] + this.bands[1] + this.bands[2]) / 3;
+    if (bass - this.prevBass > 0.14 && bass > 0.45) {
+      this.ripples.push({ r: 0, hue: (this.hueShift + Math.random() * 60) % 360, power: Math.min(1, bass * 1.2) });
+      if (this.ripples.length > 6) this.ripples.shift();
+    }
+    this.prevBass = bass;
+    this.hueShift = (this.hueShift + 0.9 + bass * 2.2) % 360;
+
+    // Advance active ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      this.ripples[i].r += 0.065;
+      this.ripples[i].power *= 0.93;
+      if (this.ripples[i].r > 1.7 || this.ripples[i].power < 0.04) {
+        this.ripples.splice(i, 1);
+      }
+    }
+  }
+
+  _paletteColor(pos01, intensity01) {
+    let base;
+    if (this.palette === "custom") {
+      base = this.fgColor;
+    } else if (this.palette === "cyber") {
+      base = lerpRgb({ r: 255, g: 20, b: 147 }, { r: 0, g: 229, b: 255 }, pos01);
+    } else if (this.palette === "fire") {
+      base = pos01 < 0.5
+        ? lerpRgb({ r: 255, g: 20, b: 0 }, { r: 255, g: 130, b: 0 }, pos01 * 2)
+        : lerpRgb({ r: 255, g: 130, b: 0 }, { r: 255, g: 245, b: 60 }, (pos01 - 0.5) * 2);
+    } else if (this.palette === "ocean") {
+      base = lerpRgb({ r: 15, g: 60, b: 255 }, { r: 0, g: 255, b: 200 }, pos01);
+    } else if (this.palette === "emerald") {
+      base = lerpRgb({ r: 0, g: 255, b: 65 }, { r: 0, g: 220, b: 255 }, pos01);
+    } else {
+      // rainbow
+      base = hslToRgb((pos01 * 280 + this.hueShift) % 360, 1.0, 0.5);
+    }
+
+    const bg = this.bgOff ? { r: 0, g: 0, b: 0 } : { r: this.bgColor.r * 0.35, g: this.bgColor.g * 0.35, b: this.bgColor.b * 0.35 };
+    const k = Math.max(0, Math.min(1, intensity01));
+    const mixed = {
+      r: clamp255((bg.r + (base.r - bg.r) * k) * this.brightnessScale),
+      g: clamp255((bg.g + (base.g - bg.g) * k) * this.brightnessScale),
+      b: clamp255((bg.b + (base.b - bg.b) * k) * this.brightnessScale),
+    };
+    return mixed;
+  }
+
+  _renderColors() {
+    const out = {};
+    let totalEnergy = 0;
+    for (let i = 0; i < 16; i++) totalEnergy += this.bands[i];
+    const avgEnergy = totalEnergy / 16;
+    const bass = (this.bands[0] + this.bands[1] + this.bands[2]) / 3;
+    const treble = (this.bands[10] + this.bands[11] + this.bands[12] + this.bands[13]) / 4;
+
+    if (this.style === "sparkle") {
+      // Decay existing sparkles and spawn new ones on treble/beat energy
+      for (const [uiIdx, sp] of this.sparkles.entries()) {
+        sp.life *= 0.84;
+        if (sp.life < 0.05) this.sparkles.delete(uiIdx);
+      }
+      const spawns = Math.floor((avgEnergy + treble) * 7);
+      for (let s = 0; s < spawns; s++) {
+        const pick = this.keyCoords[Math.floor(Math.random() * this.keyCoords.length)];
+        this.sparkles.set(pick.uiIndex, { life: 1.0, pos: Math.random() });
+      }
+    }
+
+    for (const k of this.keyCoords) {
+      let intensity = 0;
+      let colorPos = k.nx;
+
+      if (this.style === "spectrum") {
+        // Classic NT75 Pro EQ bars: row 5 (bottom) -> row 0 (top)
+        const level = this.bands[k.col];
+        const rowFromBottom = (5 - k.row) / 5; // 0 at bottom, 1 at top
+        const height = level * 1.15;
+        if (rowFromBottom <= height) {
+          intensity = Math.min(1, 0.45 + (height - rowFromBottom) * 1.6);
+        } else {
+          // Soft peak-hold dot
+          const peakPos = this.peaks[k.col];
+          if (Math.abs(rowFromBottom - peakPos) < 0.14 && peakPos > 0.12) {
+            intensity = 0.85;
+          }
+        }
+        colorPos = this.palette === "fire" ? rowFromBottom : k.nx;
+      } else if (this.style === "mirror") {
+        // Symmetrical center-out waveform
+        const symDist = Math.abs(k.nx - 0.5) * 2; // 0 at center, 1 at edges
+        const bandIdx = Math.min(15, Math.floor(symDist * 15));
+        const level = this.bands[bandIdx];
+        const vDist = Math.abs(k.ny - 0.5) * 2; // 0 at middle rows, 1 at top/bottom
+        if (vDist <= level * 1.2) {
+          intensity = Math.min(1, 0.35 + (level * 1.2 - vDist) * 1.5);
+        }
+        colorPos = symDist;
+      } else if (this.style === "pulse") {
+        // Whole keyboard pulses with bass + slight horizontal wave
+        const wave = 0.85 + 0.15 * Math.sin(k.nx * Math.PI * 2 + this.hueShift * 0.05);
+        intensity = Math.min(1, (bass * 0.85 + avgEnergy * 0.45) * wave);
+        colorPos = (k.nx * 0.5 + bass * 0.5) % 1;
+      } else if (this.style === "ripple") {
+        // Expanding glowing rings from center on beats
+        let ringSum = 0;
+        for (const rp of this.ripples) {
+          const delta = Math.abs(k.dist - rp.r);
+          if (delta < 0.28) {
+            ringSum = Math.max(ringSum, (1 - delta / 0.28) * rp.power);
+          }
+        }
+        intensity = Math.min(1, Math.max(ringSum, bass * 0.22 * (1 - Math.min(1, k.dist * 0.7))));
+        colorPos = Math.min(1, k.dist * 0.8);
+      } else if (this.style === "vu") {
+        // Classic horizontal left-to-right VU bar
+        const vu = Math.min(1, avgEnergy * 1.45);
+        if (k.nx <= vu) {
+          intensity = Math.min(1, 0.55 + (vu - k.nx) * 1.5);
+        }
+        colorPos = k.nx;
+      } else if (this.style === "sparkle") {
+        const sp = this.sparkles.get(k.uiIndex);
+        intensity = sp ? sp.life : bass * 0.18;
+        colorPos = sp ? sp.pos : k.nx;
+      }
+
+      out[k.uiIndex] = this._paletteColor(colorPos, intensity);
+    }
+
+    return out;
+  }
+}

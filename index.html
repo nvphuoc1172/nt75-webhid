@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NT75 WebHID Configurator (Offline)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- TOP VIA HEADER -->
+  <header class="via-header">
+    <div class="via-brand">
+      <div class="via-logo">NT75</div>
+      <div class="via-title-wrap">
+        <strong data-i18n="appTitle">NT75 Keymap Configurator</strong>
+        <small data-i18n="securityBadge">Ghi trực tiếp vào chip • 0 cổng nền • 100% Offline</small>
+      </div>
+    </div>
+
+    <nav class="via-nav" id="mainTabs">
+      <button class="via-nav-btn active" data-tab="keymap">⌨️ <span data-i18n="navKeymap">Keymap</span></button>
+      <button class="via-nav-btn" data-tab="macros">⚡ <span data-i18n="navMacros">Macro</span></button>
+      <button class="via-nav-btn" data-tab="knob">🎛️ <span data-i18n="navKnob">Núm xoay</span></button>
+      <button class="via-nav-btn" data-tab="backlight">💡 <span data-i18n="navBacklight">Đèn nền</span></button>
+      <button class="via-nav-btn" data-tab="system">⚙️ <span data-i18n="navSystem">Hệ thống</span></button>
+    </nav>
+
+    <div class="via-header-right">
+      <span id="statusPill" class="status-pill">
+        <span class="status-dot"></span>
+        <span id="statusText" data-i18n="statusDisconnected">Chưa kết nối</span>
+      </span>
+
+      <button id="btnConnect" class="btn btn-primary btn-sm" data-i18n="connectBtn">Kết nối NT75 (WebHID)</button>
+      <button id="btnDemo" class="btn btn-sm" data-i18n="demoBtn">Chế độ Mô phỏng</button>
+      <button id="btnDisconnect" class="btn btn-danger btn-sm" style="display:none" data-i18n="disconnectBtn">Ngắt kết nối</button>
+
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button id="langVi" class="active">VI</button>
+        <button id="langEn">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="webhidWarning" class="alert alert-warn" style="display:none; margin:10px 20px 0;" data-i18n="webhidUnsupported"></div>
+
+  <!-- UPPER SCULPTED KEYBOARD STAGE (VIA STYLE) -->
+  <section class="via-stage">
+    <div class="stage-bar">
+      <div class="stage-group">
+        <span class="via-layer-label" data-i18n="layerLabel">LAYER</span>
+        <div class="via-layer-pills" id="layerPills">
+          <button data-layer="0" class="active">0</button>
+          <button data-layer="1">1</button>
+          <button data-layer="2">2</button>
+        </div>
+
+        <span class="via-layer-label" style="margin-left:8px;" data-i18n="profileLabel">PROFILE</span>
+        <div class="via-layer-pills" id="profilePills">
+          <button data-profile="0" class="active">1</button>
+          <button data-profile="1">2</button>
+          <button data-profile="2">3</button>
+        </div>
+      </div>
+
+      <div class="stage-group">
+        <button id="btnResetAll" class="btn btn-sm btn-danger" data-i18n="resetAllBtn">Khôi phục mặc định</button>
+        <button id="btnSaveAll" class="btn btn-sm btn-primary" data-i18n="saveAllBtn">Lưu toàn bộ xuống phím</button>
+      </div>
+    </div>
+
+    <!-- Compact Direct-to-Hardware Layer Bar (visible on Layer 1 / 2) -->
+    <div id="layerInfoBanner" class="layer-fn-banner" style="display:none; flex-direction:row; align-items:center; justify-content:space-between; flex-wrap:wrap;">
+      <span class="muted" style="color:#e9d5ff; font-size:12px;" data-i18n="layerInfoText"></span>
+      <button id="btnFlashActiveLayer" class="btn btn-sm btn-primary" data-i18n="layerFlashBtn">Ghi trực tiếp Layer này xuống phím</button>
+    </div>
+
+    <div class="keyboard-scroll">
+      <div id="keyboardChassis" class="keyboard-chassis">
+        <div id="knobWidget" class="knob-widget" title="Rotary Knob">
+          <span>KNOB</span>
+          <small id="knobWidgetSub">Vol/Mute</small>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- LOWER VIA TWO-COLUMN SPLIT DOCK -->
+  <section class="via-dock">
+    <!-- ========== TAB 1: KEYMAP ========== -->
+    <div id="panel-keymap" class="via-panel active">
+      <aside class="via-sidebar" id="keyCatTabs">
+        <button class="sidebar-item active" data-cat="standard" data-i18n="sideBasic">Phím cơ bản</button>
+        <button class="sidebar-item" data-cat="media" data-i18n="sideMedia">Đa phương tiện</button>
+        <button class="sidebar-item" data-cat="office" data-i18n="sideOffice">Văn phòng</button>
+        <button class="sidebar-item" data-cat="macros" data-i18n="sideMacros">Macro (M1–M8)</button>
+        <button class="sidebar-item" data-cat="mouse" data-i18n="sideMouse">Chuột</button>
+        <button class="sidebar-item" data-cat="system" data-i18n="sideSystem">Hệ thống (Nguồn)</button>
+        <button class="sidebar-item" data-cat="special" data-i18n="sideSpecial">Đặc biệt / Tắt phím</button>
+        <button class="sidebar-item" data-cat="raw" data-i18n="sideRaw">Mã Hex thô</button>
+
+        <div class="sidebar-card">
+          <div id="selectedKeyEmpty" class="muted" data-i18n="noKeySelected">Hãy nhấp vào một phím ở trên.</div>
+          <div id="selectedKeyInfo" style="display:none; flex-direction:column; gap:5px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong id="selKeyName" style="font-size:14px; color:var(--via-accent)">Esc</strong>
+              <span id="selKeyHex" class="muted" style="font-family:monospace; font-size:11px;">20 00 29</span>
+            </div>
+            <div class="muted"><span data-i18n="currentMapping">Hiện tại:</span> <strong id="selKeyCurrent" style="color:var(--text)">Esc</strong></div>
+            <div class="muted"><span data-i18n="defaultMapping">Mặc định:</span> <span id="selKeyDefault">Esc</span></div>
+            <div class="muted"><span data-i18n="hwSlotLabel">Slot MCU:</span> <span id="selKeyHwSlot">#0</span></div>
+            <div style="display:flex; flex-direction:column; gap:5px; margin-top:4px;">
+              <button id="btnSetSelectedAsFn" class="btn btn-sm btn-teal" data-i18n="fnMoveBtn">Đặt phím đang chọn làm Fn (Phần cứng)</button>
+              <button id="btnRestoreKey" class="btn btn-sm" data-i18n="restoreKeyBtn">Đặt lại phím này</button>
+              <button id="btnFlashKeymap" class="btn btn-sm btn-primary" data-i18n="applyAndFlashBtn">Lưu Keymap xuống phím</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div class="via-main">
+        <!-- Unsaved Status & Dedicated Save Bar -->
+        <div id="keymapSaveBar" class="keymap-save-bar">
+          <div id="unsavedBadge" class="unsaved-badge">
+            <span class="unsaved-dot"></span>
+            <strong id="activeLayerTag" style="color:var(--via-accent);">Layer 0</strong>
+            <span style="opacity:0.4;">•</span>
+            <span id="unsavedText" data-i18n="keymapAllSaved">Tất cả phím đã được lưu</span>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button id="btnResetLayer" class="btn btn-sm" data-i18n="resetLayerBtn">Đặt lại Layer này</button>
+            <button id="btnDiscardKeymap" class="btn btn-sm" style="display:none" data-i18n="keymapDiscardBtn">Hoàn tác chưa lưu</button>
+            <button id="btnSaveKeymapMain" class="btn btn-sm btn-primary" data-i18n="applyAndFlashBtn">Lưu Keymap xuống phím</button>
+          </div>
+        </div>
+
+        <div id="cat-standard" class="cat-pane" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="mod-toolbar">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="muted" style="font-weight:600;" data-i18n="modifiersLabel">Phím bổ trợ:</span>
+              <div id="modChips" class="chip-grid"></div>
+            </div>
+            <input id="keyCaptureInput" type="text" readonly style="width:230px; cursor:pointer;" />
+          </div>
+          <div id="stdKeyTiles" class="keycode-tiles"></div>
+        </div>
+
+        <div id="cat-media" class="cat-pane keycode-tiles" style="display:none"></div>
+        <div id="cat-office" class="cat-pane keycode-tiles" style="display:none"></div>
+        <div id="cat-macros" class="cat-pane keycode-tiles" style="display:none"></div>
+        <div id="cat-mouse" class="cat-pane keycode-tiles" style="display:none"></div>
+        <div id="cat-system" class="cat-pane keycode-tiles" style="display:none"></div>
+        <div id="cat-special" class="cat-pane keycode-tiles" style="display:none"></div>
+
+        <div id="cat-raw" class="cat-pane" style="display:none; flex-direction:column; gap:10px;">
+          <div class="muted" data-i18n="rawHexHint">Nhập 3 byte dạng hex (VD: 20 01 06 cho Ctrl+C):</div>
+          <div style="display:flex; gap:8px;">
+            <input id="rawHexInput" type="text" placeholder="20 01 06" style="font-family:monospace; width:160px;" />
+            <button id="btnApplyRawHex" class="btn btn-primary" data-i18n="applyKeyBtn">Áp dụng cho phím</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== TAB 2: ONBOARD HARDWARE MACROS (CMD 0x15) ========== -->
+    <div id="panel-macros" class="via-panel">
+      <aside class="via-sidebar" id="macroSlotList"></aside>
+
+      <div class="via-main">
+        <div>
+          <h2 style="font-size:16px;" data-i18n="macroTitle">Macro phần cứng (Lưu trực tiếp trong chip NT75)</h2>
+          <p class="muted" data-i18n="macroSubtitle">Tạo tối đa 8 chuỗi phím (M1–M8) và lưu thẳng vào bộ nhớ bàn phím qua CMD 0x15.</p>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <label class="muted" style="font-weight:600;" data-i18n="macroTextLabel">Nhập nhanh chuỗi văn bản:</label>
+            <input id="macroTextInput" type="text" style="flex:1; min-width:200px;" />
+            <button id="btnMacroGenText" class="btn btn-sm" data-i18n="macroGenerateBtn">Tạo chuỗi phím từ văn bản</button>
+          </div>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <label class="muted" style="font-weight:600;" data-i18n="macroAddKeyLabel">Hoặc nhấn phím để thêm bước:</label>
+            <input id="macroKeyCapture" type="text" readonly style="width:200px; cursor:pointer;" />
+            <label class="muted" style="font-weight:600;" data-i18n="macroDelayLabel">Độ trễ (ms):</label>
+            <input id="macroDelayInput" type="number" min="1" max="5000" value="25" style="width:80px; text-align:center;" />
+            <button id="btnMacroClear" class="btn btn-sm btn-danger" style="margin-left:auto;" data-i18n="macroClearBtn">Xóa các bước</button>
+          </div>
+
+          <div id="macroStepList" class="chip-grid" style="min-height:48px; padding:8px; background:var(--bg-input); border-radius:6px; border:1px solid var(--border);"></div>
+
+          <div>
+            <button id="btnFlashMacros" class="btn btn-primary" data-i18n="macroFlashBtn">Lưu Macro xuống bàn phím (CMD 0x15)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== TAB 3: KNOB ========== -->
+    <div id="panel-knob" class="via-panel">
+      <aside class="via-sidebar">
+        <div class="muted" style="padding:4px 10px 6px; font-weight:700; font-size:11px; text-transform:uppercase;" data-i18n="knobPresetsTitle">Cấu hình mẫu</div>
+        <div id="knobPresetList" style="display:flex; flex-direction:column; gap:4px;"></div>
+
+        <div class="sidebar-card">
+          <strong style="font-size:12px;" data-i18n="knobSlotTitle">Slot phần cứng MCU</strong>
+          <label class="muted" style="font-size:11px;" data-i18n="knobCCW">Xoay trái ↺</label>
+          <select id="knobSlotCCW" style="font-size:11px; padding:4px;"></select>
+          <label class="muted" style="font-size:11px;" data-i18n="knobPress">Nhấn ●</label>
+          <select id="knobSlotPress" style="font-size:11px; padding:4px;"></select>
+          <label class="muted" style="font-size:11px;" data-i18n="knobCW">Xoay phải ↻</label>
+          <select id="knobSlotCW" style="font-size:11px; padding:4px;"></select>
+          <button id="btnJumpMatrix" class="btn btn-sm" style="margin-top:4px;" data-i18n="knobInspectBtn">Mở Ma trận phần cứng</button>
+        </div>
+      </aside>
+
+      <div class="via-main">
+        <div>
+          <h2 style="font-size:16px;" data-i18n="knobTitle">Tùy chỉnh Núm xoay (Rotary Encoder)</h2>
+          <p class="muted" data-i18n="knobSubtitle">Chọn nhanh cấu hình mẫu hoặc gán chức năng riêng cho Xoay trái, Nhấn nút, Xoay phải.</p>
+        </div>
+
+        <div id="knobStatusBanner" class="alert alert-warn"></div>
+
+        <div class="knob-grid">
+          <div class="card">
+            <h3 data-i18n="knobCCW">Xoay trái (↺)</h3>
+            <select id="knobActionCCW"></select>
+          </div>
+          <div class="card">
+            <h3 data-i18n="knobPress">Nhấn núm xoay (●)</h3>
+            <select id="knobActionPress"></select>
+          </div>
+          <div class="card">
+            <h3 data-i18n="knobCW">Xoay phải (↻)</h3>
+            <select id="knobActionCW"></select>
+          </div>
+        </div>
+
+        <div>
+          <button id="btnFlashKnob" class="btn btn-primary" data-i18n="knobFlashBtn">Lưu cấu hình Núm xoay xuống phím</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== TAB 4: LIGHTING ========== -->
+    <div id="panel-backlight" class="via-panel">
+      <aside class="via-sidebar" id="lightSubTabs">
+        <button class="sidebar-item active" data-sub="effects" data-i18n="sideLightEffects">Hiệu ứng RGB</button>
+        <button class="sidebar-item" data-sub="perkey" data-i18n="sideLightPerKey">Tô màu từng phím</button>
+        <button class="sidebar-item" data-sub="music" data-i18n="sideLightMusic">🎵 Nháy theo nhạc</button>
+      </aside>
+
+      <div class="via-main">
+        <div id="light-pane-effects" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="setting-row">
+            <label data-i18n="lightModeLabel">Hiệu ứng đèn:</label>
+            <select id="lightModeSelect" style="min-width:250px;"></select>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="brightnessVal" style="color:var(--via-accent)">4 / 4</strong></label>
+            <input id="lightBrightness" type="range" min="0" max="4" value="4" />
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="lightSpeedLabel">Tốc độ hiệu ứng:</span> <strong id="speedVal" style="color:var(--via-accent)">2 / 4</strong></label>
+            <input id="lightSpeed" type="range" min="0" max="4" value="2" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="lightDirLabel">Hướng chuyển động:</label>
+            <div class="chip-grid">
+              <button id="dirLR" class="chip active" data-i18n="lightDirLR">Trái → Phải</button>
+              <button id="dirRL" class="chip" data-i18n="lightDirRL">Phải → Trái</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="lightMultiColor">Chế độ Đa sắc (Rainbow)</label>
+            <input id="lightMultiColor" type="checkbox" />
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="lightColorLabel">Màu đơn sắc (RGB):</h3>
+            <div id="colorSwatches" class="swatches"></div>
+            <div class="rgb-row">
+              <input id="colorPicker" type="color" value="#e05a6d" />
+              <label>R <input id="rgbR" type="number" min="0" max="255" value="224" /></label>
+              <label>G <input id="rgbG" type="number" min="0" max="255" value="90" /></label>
+              <label>B <input id="rgbB" type="number" min="0" max="255" value="109" /></label>
+              <button id="btnApplyLight" class="btn btn-primary" style="margin-left:auto;" data-i18n="lightApplyBtn">Lưu Đèn nền xuống phím</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="light-pane-perkey" style="display:none; flex-direction:column; gap:12px;">
+          <div class="card">
+            <h3 data-i18n="customRgbTitle">Tô màu từng phím (Per-Key Custom RGB)</h3>
+            <p class="muted" data-i18n="customRgbHint">Chọn màu cọ vẽ bên dưới, sau đó nhấp trực tiếp vào từng phím trên bàn phím ảo để đổi màu.</p>
+            <div id="perKeySwatches" class="swatches"></div>
+            <div class="rgb-row">
+              <label data-i18n="customRgbGroup">Nhóm lưu:</label>
+              <select id="customGroupSelect">
+                <option value="0">Group 1</option>
+                <option value="1">Group 2</option>
+                <option value="2">Group 3</option>
+                <option value="3">Group 4</option>
+              </select>
+              <button id="btnFillAllRgb" class="btn btn-sm" data-i18n="customRgbFillAll">Tô toàn bộ</button>
+              <button id="btnClearAllRgb" class="btn btn-sm" data-i18n="customRgbClearAll">Tắt toàn bộ</button>
+              <button id="btnFlashCustomRgb" class="btn btn-sm btn-primary" style="margin-left:auto;" data-i18n="customRgbFlashBtn">Lưu màu từng phím xuống phím</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="light-pane-music" style="display:none; flex-direction:column; gap:12px;">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 data-i18n="musicTitle">Nháy LED theo nhạc (Audio Wave — NT75 Pro)</h3>
+                <p class="muted" data-i18n="musicSubtitle">Phân tích phổ âm thanh FFT theo thời gian thực và truyền khung hình RGB trực tiếp xuống bàn phím qua CMD 0x12.</p>
+              </div>
+              <span id="musicStatusBadge" class="status-pill">
+                <span class="status-dot"></span>
+                <span id="musicStatusText" data-i18n="musicStatusIdle">Đang tắt</span>
+              </span>
+            </div>
+
+            <div class="music-controls-bar">
+              <button id="btnMusicSystem" class="btn btn-primary btn-sm" data-i18n="musicBtnSystem">🔊 Thu nhạc hệ thống / Tab</button>
+              <button id="btnMusicMic" class="btn btn-teal btn-sm" data-i18n="musicBtnMic">🎤 Thu từ Micro</button>
+              <button id="btnMusicDemo" class="btn btn-sm" data-i18n="musicBtnDemo">🎵 Nhạc mẫu kiểm thử</button>
+              <button id="btnMusicStop" class="btn btn-danger btn-sm" style="display:none; margin-left:auto;" data-i18n="musicBtnStop">⏹ Dừng nháy nhạc</button>
+            </div>
+
+            <canvas id="musicSpectrumCanvas" class="music-canvas" width="640" height="72"></canvas>
+            <div class="alert alert-ok" style="font-size:12px;" data-i18n="musicHint"></div>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="musicStyleLabel">Kiểu hiệu ứng nhạc:</label>
+            <select id="musicStyleSelect" style="min-width:250px;"></select>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="musicPaletteLabel">Bảng màu:</label>
+            <select id="musicPaletteSelect" style="min-width:250px;"></select>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="musicColorsLabel">Màu tiền cảnh / Màu nền (chế độ 2 màu):</label>
+            <div class="rgb-row">
+              <label class="muted"><span data-i18n="musicFgLabel">Tiền cảnh</span> <input id="musicFgColor" type="color" value="#e05a6d" /></label>
+              <label class="muted"><span data-i18n="musicBgLabel">Nền</span> <input id="musicBgColor" type="color" value="#102460" /></label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                <input id="musicBgOff" type="checkbox" checked />
+                <span data-i18n="musicBgOffLabel">Tắt màu nền</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="musicSensLabel">Độ nhạy âm thanh:</span> <strong id="musicSensitivityVal" style="color:var(--via-accent)">1.4x</strong></label>
+            <input id="musicSensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.4" />
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="musicSmoothLabel">Độ mượt chuyển động:</span> <strong id="musicSmoothingVal" style="color:var(--via-accent)">65%</strong></label>
+            <input id="musicSmoothing" type="range" min="20" max="90" step="5" value="65" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="musicFpsLabel">Tốc độ khung hình gửi phím (FPS):</label>
+            <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+              <select id="musicFpsSelect">
+                <option value="15">15 FPS (Nhẹ)</option>
+                <option value="25" selected>25 FPS (Cân bằng)</option>
+                <option value="30">30 FPS (Mượt cao)</option>
+              </select>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                <input id="musicDemoSound" type="checkbox" checked />
+                <span data-i18n="musicDemoSoundLabel">Phát loa nhạc mẫu</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== TAB 5: SYSTEM & DIAGNOSTICS ========== -->
+    <div id="panel-system" class="via-panel">
+      <aside class="via-sidebar" id="sysSubTabs">
+        <button class="sidebar-item active" data-sub="hw" data-i18n="sideSysHw">Cài đặt phần cứng</button>
+        <button class="sidebar-item" data-sub="io" data-i18n="sideSysIo">Lưu / Nhập / Xuất</button>
+        <button class="sidebar-item" data-sub="diag" data-i18n="sideSysDiag">Ma trận & Log HID</button>
+      </aside>
+
+      <div class="via-main">
+        <div id="sys-pane-hw" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="setting-row">
+            <div>
+              <label data-i18n="sysWinLock">Khóa phím Windows (WinLock)</label>
+              <div class="desc" data-i18n="sysWinLockDesc">Vô hiệu hóa phím Windows khi chơi game.</div>
+            </div>
+            <input id="sysWinLock" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label data-i18n="sysWasdSwap">Đảo WASD ↔ Phím mũi tên</label>
+              <div class="desc" data-i18n="sysWasdSwapDesc">Hoán đổi cụm W/A/S/D với 4 phím mũi tên.</div>
+            </div>
+            <input id="sysWasdSwap" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <label data-i18n="sysKey6">Chế độ 6KRO (thay vì NKRO)</label>
+              <div class="desc" data-i18n="sysKey6Desc">Bật nếu cần tương thích BIOS cũ.</div>
+            </div>
+            <input id="sysKey6" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="sysPollingLabel">Tần số phản hồi (Polling Rate):</label>
+            <select id="sysPollingRate">
+              <option value="0">1000 Hz (1 ms)</option>
+              <option value="1">500 Hz (2 ms)</option>
+              <option value="2">250 Hz (4 ms)</option>
+              <option value="3">125 Hz (8 ms)</option>
+            </select>
+          </div>
+
+          <div>
+            <button id="btnApplySystem" class="btn btn-primary" data-i18n="sysApplyBtn">Lưu Cài đặt Hệ thống</button>
+          </div>
+        </div>
+
+        <div id="sys-pane-io" style="display:none; flex-direction:column; gap:12px;">
+          <div class="card">
+            <h3 data-i18n="sideSysIo">Lưu / Nhập / Xuất</h3>
+            <input id="fileImportJson" type="file" accept=".json" style="display:none" />
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button id="btnImportJson" class="btn" data-i18n="importJsonBtn">Nhập JSON (nt75.json)</button>
+              <button id="btnExportJson" class="btn" data-i18n="exportJsonBtn">Xuất JSON</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="sys-pane-diag" style="display:none; flex-direction:column; gap:14px;">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <h3 data-i18n="hidLogTitle">Nhật ký gói tin USB HID (Minh bạch 100%)</h3>
+              <button id="btnClearLog" class="btn btn-sm" data-i18n="hidLogClear">Xóa nhật ký</button>
+            </div>
+            <div id="hidLog" class="hid-log"></div>
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="matrixTitle">Kiểm tra Ma trận phần cứng thô (MCU VS11K09A)</h3>
+            <p class="muted" data-i18n="matrixDesc">Toàn bộ slot bộ nhớ đọc trực tiếp từ bàn phím qua CMD 0x07.</p>
+            <div id="matrixGrid" class="matrix-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

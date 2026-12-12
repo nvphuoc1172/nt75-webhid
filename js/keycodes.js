@@ -377,7 +377,7 @@ export const LIGHT_MODES = [
   { hwValue: 15, uiIndex: 15, supportsColor: true, supportsSpeed: true, supportsDir: false, vi: "Mưa rơi (Rain)", en: "Raindrops" },
   { hwValue: 16, uiIndex: 16, supportsColor: true, supportsSpeed: true, supportsDir: true, vi: "Quét sáng (Scan)", en: "Scanline" },
   { hwValue: 17, uiIndex: 17, supportsColor: true, supportsSpeed: false, supportsDir: false, vi: "Sáng tĩnh (Surmount)", en: "Surmount (Static)" },
-  { hwValue: 18, uiIndex: 18, supportsColor: true, supportsSpeed: true, supportsDir: false, vi: "Hoa nở (Flowers)", en: "Flowers Blooming" },
+  { hwValue: 18, uiIndex: 18, supportsColor: false, supportsSpeed: true, supportsDir: false, vi: "Hoa nở (Flowers)", en: "Flowers Blooming" },
   { hwValue: 20, uiIndex: 20, supportsColor: false, supportsSpeed: false, supportsDir: false, isCustomPerKey: true, vi: "Tùy chỉnh từng phím (Custom RGB)", en: "Per-Key Custom RGB" },
   { hwValue: 21, uiIndex: 21, supportsColor: false, supportsSpeed: false, supportsDir: false, vi: "Tắt đèn nền (Off)", en: "Backlight Off" },
   { hwValue: 29, uiIndex: 29, supportsColor: false, supportsSpeed: false, supportsDir: false, isAudioWave: true, vi: "Nháy theo nhạc (Audio Wave)", en: "Music Reactive (Audio Wave)" },

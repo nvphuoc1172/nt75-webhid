@@ -625,7 +625,7 @@ function renderRgbPreviewFrame(nowMs) {
   const speedMul = 0.45 + (c.speed ?? 2) * 0.45;
   const dir = c.direction === 1 ? -1 : 1;
   const t = (nowMs / 1000) * speedMul;
-  const useMulti = Boolean(c.multiColor) || mode === 4;
+  const useMulti = Boolean(c.multiColor) || mode === 4 || mode === 18;
   const isPerKeyPainter = state.activeTab === "backlight" && mode === 20;
 
   // Periodic gentle demo pulse for modes 8 (Ripples) & 9 (Traverse);
@@ -1464,18 +1464,39 @@ function setRgbFromHex(hex) {
 
 function syncConfigControls() {
   const c = state.config;
+  const modeMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
+  const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
+  const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20);
+  const lockSpeed = Boolean(modeMeta && modeMeta.supportsSpeed === false);
+  const lockDir = Boolean(modeMeta && modeMeta.supportsDir === false);
+
   $("lightModeSelect").value = String(c.ledModeHw);
   $("lightBrightness").value = String(c.brightness);
   $("brightnessVal").textContent = `${c.brightness} / 4`;
   $("lightSpeed").value = String(c.speed);
+  $("lightSpeed").disabled = lockSpeed;
   $("speedVal").textContent = `${c.speed} / 4`;
   $("dirLR").classList.toggle("active", c.direction === 0);
   $("dirRL").classList.toggle("active", c.direction === 1);
-  $("lightMultiColor").checked = Boolean(c.multiColor);
+  $("dirLR").disabled = lockDir;
+  $("dirRL").disabled = lockDir;
+
+  $("lightMultiColor").checked = isRgbOnlyMode ? true : Boolean(c.multiColor);
+  $("lightMultiColor").disabled = lockColorControls;
   $("rgbR").value = String(c.red);
   $("rgbG").value = String(c.green);
   $("rgbB").value = String(c.blue);
+  $("rgbR").disabled = lockColorControls;
+  $("rgbG").disabled = lockColorControls;
+  $("rgbB").disabled = lockColorControls;
   $("colorPicker").value = rgbToHex(c.red, c.green, c.blue);
+  $("colorPicker").disabled = lockColorControls;
+  const swatchesBox = $("colorSwatches");
+  if (swatchesBox) {
+    swatchesBox.querySelectorAll("button").forEach((b) => { b.disabled = lockColorControls; });
+    swatchesBox.style.opacity = lockColorControls ? "0.4" : "";
+    swatchesBox.style.pointerEvents = lockColorControls ? "none" : "";
+  }
   $("customGroupSelect").value = String(c.customGroup || 0);
 
   $("sysPollingRate").value = String(c.pollingRate || 0);
@@ -2213,6 +2234,7 @@ function wireEvents() {
   $("lightModeSelect").addEventListener("change", (e) => {
     const val = Number(e.target.value);
     state.config.ledModeHw = val;
+    syncConfigControls();
     if (val === 29) {
       switchLightSubTab("music");
     } else {

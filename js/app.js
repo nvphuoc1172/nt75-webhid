@@ -506,19 +506,11 @@ function renderKeyboard() {
     chassis.appendChild(el);
   }
 
-  // Render Rotary Knob at top-right of NT75 chassis
-  const knobEl = document.createElement("button");
-  knobEl.type = "button";
-  knobEl.className = `knob-widget${state.selectedTarget === "knob" && state.activeTab === "keymap" ? " selected" : ""}`;
-  knobEl.title = state.lang === "vi" ? "Núm xoay (Nhấp để tùy chỉnh)" : "Rotary Knob (Click to configure)";
-  knobEl.innerHTML = `<span>KNOB</span><small>${describeKeycode(state.knob.press, state.lang).short}</small>`;
-  knobEl.addEventListener("click", () => {
-    if (state.activeTab === "tester") return;
-    state.selectedTarget = "knob";
-    if (state.activeTab !== "keymap") switchTab("keymap");
-    renderKeyboard();
-    renderSelectedKeyPanel();
-  });
+  // Render decorative Rotary Knob at top-right of NT75 chassis (hardware-fixed Vol/Mute on stock firmware)
+  const knobEl = document.createElement("div");
+  knobEl.className = "knob-widget knob-readonly";
+  knobEl.title = state.lang === "vi" ? "Núm xoay âm lượng (Cố định phần cứng: Vol- / Mute / Vol+)" : "Volume Knob (Hardware-fixed: Vol- / Mute / Vol+)";
+  knobEl.innerHTML = `<span>KNOB</span><small>VOL</small>`;
   chassis.appendChild(knobEl);
 
   if (!musicEngine.running) {
@@ -1045,24 +1037,6 @@ function renderQuickCategories() {
 function renderSelectedKeyPanel() {
   const emptyEl = $("selectedKeyEmpty");
   const keyEl = $("selectedKeyInfo");
-  const knobEl = $("selectedKnobInfo");
-
-  if (state.selectedTarget === "knob") {
-    emptyEl.style.display = "none";
-    keyEl.style.display = "none";
-    knobEl.style.display = "flex";
-    $("knobValCcw").textContent = describeKeycode(state.knob.ccw, state.lang).short;
-    $("knobValPress").textContent = describeKeycode(state.knob.press, state.lang).short;
-    $("knobValCw").textContent = describeKeycode(state.knob.cw, state.lang).short;
-    $("knobActionList").querySelectorAll(".knob-action-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.knobAct === state.selectedKnobAction);
-    });
-    const hasSlots = dev.knobSlots.ccw !== null || dev.knobSlots.press !== null || dev.knobSlots.cw !== null;
-    $("knobNoSlotNote").style.display = dev.connected && !dev.demoMode && !hasSlots ? "block" : "none";
-    return;
-  }
-
-  knobEl.style.display = "none";
   const uiIdx = state.selectedUiIndex;
   const keyMeta = NT75_LAYOUT.find((k) => k.uiIndex === uiIdx);
   if (!keyMeta) {
@@ -1098,15 +1072,6 @@ const ORDERED_UI_SLOTS = [...NT75_LAYOUT]
   .map((k) => k.uiIndex);
 
 function assignSelectedKey(bytes, markTrns = false, autoAdvance = true) {
-  if (state.selectedTarget === "knob") {
-    const act = state.selectedKnobAction || "ccw";
-    state.knob[act] = [...bytes];
-    renderKeyboard();
-    renderSelectedKeyPanel();
-    renderMatrixInspector();
-    return;
-  }
-
   const uiIdx = state.selectedUiIndex;
   if (uiIdx === null || uiIdx === undefined) return;
   if (state.activeLayer === 0) {
@@ -2066,14 +2031,6 @@ function wireEvents() {
     btn.addEventListener("click", () => applyCaseColor(btn.dataset.case));
   });
 
-  // Knob Inspector action selector
-  $("knobActionList").querySelectorAll(".knob-action-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.selectedKnobAction = btn.dataset.knobAct || "ccw";
-      renderSelectedKeyPanel();
-    });
-  });
-
   // Assign Hardware Fn (A0 01 00) directly to the selected key
   $("btnSetSelectedAsFn").addEventListener("click", () => {
     assignSelectedKey(HW_FN_KEY);
@@ -2129,7 +2086,6 @@ function wireEvents() {
   }
 
   $("btnFlashKeymap").addEventListener("click", handleSaveKeymap);
-  $("btnFlashKnob").addEventListener("click", handleSaveKeymap);
   $("btnSaveKeymapMain").addEventListener("click", handleSaveKeymap);
 
   $("btnResetLayer").addEventListener("click", () => {

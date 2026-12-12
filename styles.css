@@ -703,7 +703,11 @@ button, input, select {
   background: var(--via-accent);
 }
 
-.knob-widget:hover, .knob-widget.selected {
+.knob-widget.knob-readonly {
+  cursor: default;
+}
+
+.knob-widget:not(.knob-readonly):hover, .knob-widget.selected {
   border-color: var(--via-accent);
   box-shadow: 0 0 0 3px var(--via-accent-soft), 0 6px 16px rgba(0, 0, 0, 0.7);
 }

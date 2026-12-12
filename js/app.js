@@ -901,22 +901,22 @@ function renderRgbPreviewFrame(nowMs) {
       const lb = Math.min(255, Math.round(b * boost));
       const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
 
-      vis.led.style.background = `linear-gradient(180deg, rgba(255,255,255,0.45) 0%, ${rgbStr} 45%, ${rgbStr} 100%)`;
+      vis.led.style.background = `linear-gradient(180deg, ${rgbStr} 0%, ${rgbStr} 55%, rgba(255,255,255,0.45) 100%)`;
       vis.led.style.opacity = String(Math.min(1, 0.25 + alpha * 0.75));
       vis.led.style.boxShadow = `0 0 ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(0.55 + alpha * 0.45).toFixed(2)})`;
 
       const dishGlowAlpha = (0.18 + alpha * 0.42).toFixed(2);
       if (isPerKeyPainter) {
-        vis.dish.style.boxShadow = `inset 0 0 0 1.5px rgba(${lr}, ${lg}, ${lb}, ${Math.min(1, 0.4 + alpha * 0.6).toFixed(2)}), inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha})`;
+        vis.dish.style.boxShadow = `inset 0 0 0 1.5px rgba(${lr}, ${lg}, ${lb}, ${Math.min(1, 0.4 + alpha * 0.6).toFixed(2)}), inset 0 14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha})`;
       } else {
-        vis.dish.style.boxShadow = `inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha}), inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.35).toFixed(2)})`;
+        vis.dish.style.boxShadow = `inset 0 14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha}), inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.35).toFixed(2)})`;
       }
 
-      // Subtle under-keycap RGB bleed onto the case/plate (stronger diffusion on Milky & Transparent cases!)
+      // Subtle north-facing RGB bleed onto the case/plate (stronger diffusion on Milky & Transparent cases!)
       if (!vis.el.classList.contains("selected") && !vis.el.classList.contains("fn-trigger")) {
         const bleedSpread = isTranslucentCase ? Math.round(10 + alpha * 14) : Math.round(6 + alpha * 10);
         const bleedAlpha = isTranslucentCase ? (alpha * 0.78).toFixed(2) : (alpha * 0.55).toFixed(2);
-        vis.el.style.boxShadow = `0 2px ${bleedSpread}px rgba(${lr}, ${lg}, ${lb}, ${bleedAlpha})`;
+        vis.el.style.boxShadow = `0 -2px ${bleedSpread}px rgba(${lr}, ${lg}, ${lb}, ${bleedAlpha})`;
       } else {
         vis.el.style.boxShadow = "";
       }
@@ -1608,11 +1608,11 @@ function applyLiveMusicColorsToDom(colors) {
       const lg = Math.min(255, Math.round(c.g * boost));
       const lb = Math.min(255, Math.round(c.b * boost));
       const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
-      vis.led.style.background = `linear-gradient(180deg, rgba(255,255,255,0.45) 0%, ${rgbStr} 45%, ${rgbStr} 100%)`;
+      vis.led.style.background = `linear-gradient(180deg, ${rgbStr} 0%, ${rgbStr} 55%, rgba(255,255,255,0.45) 100%)`;
       vis.led.style.opacity = String(Math.min(1, 0.3 + alpha * 0.7));
       vis.led.style.boxShadow = `0 0 ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, 0.9)`;
-      vis.dish.style.boxShadow = `inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(0.35 + alpha * 0.5).toFixed(2)}), inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${(0.2 + alpha * 0.4).toFixed(2)})`;
-      vis.el.style.boxShadow = `0 2px ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.55).toFixed(2)})`;
+      vis.dish.style.boxShadow = `inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(0.35 + alpha * 0.5).toFixed(2)}), inset 0 14px 18px rgba(${lr}, ${lg}, ${lb}, ${(0.2 + alpha * 0.4).toFixed(2)})`;
+      vis.el.style.boxShadow = `0 -2px ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.55).toFixed(2)})`;
     } else {
       vis.led.style.background = "transparent";
       vis.led.style.opacity = "0";

@@ -89,6 +89,16 @@ const ASCII_TO_HID = {
   "/": [0x38, false], "?": [0x38, true],
 };
 
+const HID_SHIFT_LEGENDS = {
+  0x35: "~",
+  0x1e: "!", 0x1f: "@", 0x20: "#", 0x21: "$", 0x22: "%",
+  0x23: "^", 0x24: "&", 0x25: "*", 0x26: "(", 0x27: ")",
+  0x2d: "_", 0x2e: "+",
+  0x2f: "{", 0x30: "}", 0x31: "|",
+  0x33: ":", 0x34: "\"",
+  0x36: "<", 0x37: ">", 0x38: "?",
+};
+
 // VIA colorway groupings for sculpted keycaps
 const ACCENT_UI_KEYS = new Set([0, 75]); // Esc, Enter (coral accent)
 const MOD_UI_KEYS = new Set([
@@ -417,6 +427,17 @@ function renderKeyboard() {
     dish.className = "keycap-dish";
 
     const desc = describeKeycode(assigned, state.lang);
+    const shiftLegend =
+      state.activeLayer === 0 && !isTrns && !isBlank && assigned[0] === 0x20 && assigned[1] === 0x00
+        ? HID_SHIFT_LEGENDS[assigned[2]]
+        : null;
+    if (shiftLegend) {
+      const shiftSpan = document.createElement("div");
+      shiftSpan.className = "keycap-shift";
+      shiftSpan.textContent = shiftLegend;
+      dish.appendChild(shiftSpan);
+    }
+
     const mainSpan = document.createElement("div");
     mainSpan.className = "keycap-main";
     mainSpan.textContent = isTrns ? "▽" : isBlank ? "" : desc.short;

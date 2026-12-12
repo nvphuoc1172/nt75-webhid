@@ -477,24 +477,27 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, "..", "index.html"));
 
-  // Forward raw Chromium keyDown/keyUp directly for Key Tester & Macro Recorder
-  // (handles non-NT75 keyboards on Linux plus all keyboards on Windows/macOS)
-  mainWindow.webContents.on("before-input-event", (event, input) => {
-    if (!rawKeyCaptureMode.active) return;
-    if (input.type !== "keyDown" && input.type !== "keyUp") return;
-    if (rawKeyCaptureMode.preventDefault && input.code) {
-      event.preventDefault();
-    }
-    if (!mainWindow.isDestroyed() && (input.code || input.key)) {
-      mainWindow.webContents.send("nt75-raw-key", {
-        type: input.type,
-        code: input.code || "",
-        key: input.key || "",
-        isAutoRepeat: Boolean(input.isAutoRepeat),
-        source: "electron",
-      });
-    }
-  });
+  // Forward raw Chromium keyDown/keyUp ONLY on Linux (workaround for Wayland/Fcitx5
+  // swallowing DOM keydown). On Windows/macOS, native DOM keydown/keyup works directly
+  // without before-input-event preventDefault quirks or IPC latency.
+  if (process.platform === "linux") {
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      if (!rawKeyCaptureMode.active) return;
+      if (input.type !== "keyDown" && input.type !== "keyUp") return;
+      if (rawKeyCaptureMode.preventDefault && input.code) {
+        event.preventDefault();
+      }
+      if (!mainWindow.isDestroyed() && (input.code || input.key)) {
+        mainWindow.webContents.send("nt75-raw-key", {
+          type: input.type,
+          code: input.code || "",
+          key: input.key || "",
+          isAutoRepeat: Boolean(input.isAutoRepeat),
+          source: "electron",
+        });
+      }
+    });
+  }
 
   // Minimize to tray on close so global TG0/TG1/TG2 & Music LED keep working
   mainWindow.on("close", (event) => {

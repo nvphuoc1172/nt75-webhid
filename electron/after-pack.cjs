@@ -25,6 +25,12 @@ async function afterPack(context) {
 DIR=$(dirname "$(readlink -f "$0")")
 BIN="$DIR/${execName}.bin"
 
+# Prevent Fcitx5/IBus XIM under Linux Wayland/XWayland from swallowing keydown events
+# (NT75 Configurator only captures physical USB HID keycodes, ASCII, and raw hex)
+unset GTK_IM_MODULE
+unset QT_IM_MODULE
+export XMODIFIERS="@im=none"
+
 NEED_NO_SANDBOX=0
 if [ -n "$APPIMAGE" ]; then
   NEED_NO_SANDBOX=1

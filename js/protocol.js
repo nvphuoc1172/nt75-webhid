@@ -677,21 +677,61 @@ export class NT75Device {
   }
 
   /**
+   * Sanitize macro event list so no flashed macro can ever leave keys stuck down ("không nhả")
+   * or contain orphan Key-Up events with no matching Key-Down.
+   */
+  _sanitizeMacroEvents(events) {
+    const out = [];
+    const held = [];
+    for (const ev of events || []) {
+      const code = ev.code & 0xff;
+      const delay = Math.max(1, Math.min(65535, ev.delay || 20));
+      const type = ev.type || 0;
+      if (!ev.isUp) {
+        if (!held.includes(code)) {
+          held.push(code);
+          out.push({ code, isUp: false, type, delay });
+        }
+      } else {
+        const pos = held.indexOf(code);
+        if (pos !== -1) {
+          held.splice(pos, 1);
+          out.push({ code, isUp: true, type, delay });
+        }
+      }
+    }
+    // Auto-release any key still held at the end (reverse order) so MCU never sticks a key
+    for (let i = held.length - 1; i >= 0; i--) {
+      if (out.length > 0 && out[out.length - 1].delay === 0) {
+        out[out.length - 1].delay = 15;
+      }
+      out.push({ code: held[i], isUp: true, type: 0, delay: 15 });
+    }
+    return out;
+  }
+
+  /**
    * Write onboard hardware macros (CMD 0x15) directly to NT75 flash.
-   * Verified from live CMD 0x14 dump of official NT75 OEM software:
+   * Verified directly from VS11K09A 8051 firmware (PC 0x65D5..0x67C6 & PC 0xDDB5):
    *   Header (16B): [0xAA, 0x55, totalLenLo, totalLenHi, macroCountLo, macroCountHi, 0..0]
    *   Offset table: macroCount * uint16 LE
    *   Per macro:    4B header [eventCountLo, eventCountHi, 0x00, 0x00]
-   *                 + eventCount * 4B [delayLo, delayHi, (isDown<<7)|0x0A, hidCode]
-   *                 (0x8A = Key Down, 0x0A = Key Up; last event delay = 0)
+   *                 + eventCount * 4B [delayLo, delayHi, (isDown<<7)|evType, evCode]
+   *   Event types verified in 8051 jump table (PC 0x674F):
+   *     - Normal keys (0x04..0x70):  evType = 0x0A (0x8A Down, 0x0A Up), evCode = HID usage
+   *     - Modifiers   (0xE0..0xE7):  evType = 0x09 (0x89 Down, 0x09 Up), evCode = 1 << (hid - 0xE0)
+   *     - Last event delay = 0
    */
   async writeMacros(macros) {
-    const validMacros = (macros || []).slice(0, 8);
+    const validMacros = (macros || []).slice(0, 8).map((m) => ({
+      ...m,
+      events: this._sanitizeMacroEvents(m && m.events),
+    }));
     const count = validMacros.length;
     const headerSize = 16 + count * 2;
     let totalLen = headerSize;
     for (const m of validMacros) {
-      totalLen += 4 + (m.events ? m.events.length : 0) * 4;
+      totalLen += 4 + m.events.length * 4;
     }
 
     const raw = new Uint8Array(totalLen);
@@ -708,7 +748,7 @@ export class NT75Device {
       raw[16 + i * 2] = cursor & 0xff;
       raw[16 + i * 2 + 1] = (cursor >>> 8) & 0xff;
 
-      const evs = validMacros[i].events || [];
+      const evs = validMacros[i].events;
       raw[cursor] = evs.length & 0xff;
       raw[cursor + 1] = (evs.length >>> 8) & 0xff;
       raw[cursor + 2] = 0x00;
@@ -719,12 +759,14 @@ export class NT75Device {
         const ev = evs[j];
         const isLast = j === evs.length - 1;
         const delay = isLast ? 0 : Math.max(1, Math.min(65535, ev.delay || 20));
-        const evType = ev.type && ev.type !== 0 ? ev.type & 0x7f : 0x0a; // 0x0A = keyboard key
+        const isMod = ev.code >= 0xe0 && ev.code <= 0xe7;
+        const evType = isMod ? 0x09 : ev.type && ev.type !== 0 ? ev.type & 0x7f : 0x0a;
+        const evCode = isMod ? (1 << (ev.code - 0xe0)) & 0xff : ev.code & 0xff;
         const isDown = !ev.isUp;
         raw[cursor] = delay & 0xff;
         raw[cursor + 1] = (delay >>> 8) & 0xff;
         raw[cursor + 2] = ((isDown ? 1 : 0) << 7) | evType;
-        raw[cursor + 3] = ev.code & 0xff;
+        raw[cursor + 3] = evCode;
         cursor += 4;
       }
     }
@@ -738,6 +780,7 @@ export class NT75Device {
         await this.endSession();
       }
       this.log("SYS", `Flashed onboard macros (${raw.length}B) successfully!`);
+      return validMacros;
     });
   }
 
@@ -767,10 +810,20 @@ export class NT75Device {
             for (let j = 0; j < evCount && cur + 4 <= raw.length; j++) {
               const delay = raw[cur] | (raw[cur + 1] << 8);
               const flag = raw[cur + 2];
-              const code = raw[cur + 3];
+              const rawCode = raw[cur + 3];
               const isDown = (flag & 0x80) !== 0;
               const type = flag & 0x7f;
-              events.push({ code, isUp: !isDown, type, delay: delay || 25 });
+              let code = rawCode;
+              // Decode 8051 modifier bitmask (type 0x09: 0x01..0x80) back to HID 0xE0..0xE7
+              if (type === 0x09 && rawCode > 0) {
+                for (let b = 0; b < 8; b++) {
+                  if (rawCode & (1 << b)) {
+                    code = 0xe0 + b;
+                    break;
+                  }
+                }
+              }
+              events.push({ code, isUp: !isDown, type: type === 0x09 ? 0 : type, delay: delay || 25 });
               cur += 4;
             }
           }

@@ -677,10 +677,38 @@ const DOM_MOD_CODE_TO_HID = {
 let macroRecording = false;
 let macroRecLastTime = null;
 let macroRecHasEvent = false;
+const macroRecHeld = new Set();
+
+function isDesktopRawKeySupported() {
+  return Boolean(
+    window.nt75Desktop &&
+      typeof window.nt75Desktop.setRawKeyMode === "function" &&
+      typeof window.nt75Desktop.onRawKey === "function"
+  );
+}
+
+function syncDesktopRawKeyMode() {
+  if (!isDesktopRawKeySupported()) return;
+  const inTester = state.activeTab === "tester";
+  const inRecord = macroRecording && state.activeTab === "macros";
+  const active = inTester || inRecord;
+  const preventDefault = inRecord || (inTester && testerState.lockKeys);
+  window.nt75Desktop.setRawKeyMode(active, preventDefault);
+}
 
 function stopMacroRecording() {
   if (!macroRecording) return;
   macroRecording = false;
+  syncDesktopRawKeyMode();
+
+  // Auto-release any key still held when user stops recording so it never sticks
+  const activeMacro = state.macros[state.selectedMacroIdx];
+  if (activeMacro && macroRecHeld.size > 0) {
+    for (const hid of Array.from(macroRecHeld).reverse()) {
+      activeMacro.events.push({ code: hid, isUp: true, type: 0, delay: 15 });
+    }
+  }
+  macroRecHeld.clear();
   macroRecLastTime = null;
   macroRecHasEvent = false;
   const btn = $("btnMacroRecord");
@@ -690,6 +718,8 @@ function stopMacroRecording() {
   }
   const st = $("macroRecordStatus");
   if (st) st.textContent = t("macroRecordHint");
+  renderMacroEditor();
+  renderMacroKeyTiles();
 }
 
 function toggleMacroRecording() {
@@ -700,6 +730,10 @@ function toggleMacroRecording() {
   macroRecording = true;
   macroRecLastTime = null;
   macroRecHasEvent = false;
+  macroRecHeld.clear();
+  if (document.activeElement && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
   const btn = $("btnMacroRecord");
   if (btn) {
     btn.blur(); // Prevent Space/Enter from re-clicking the button while recording
@@ -713,37 +747,69 @@ function toggleMacroRecording() {
         ? "Đang ghi phím thời gian thực... Bấm 'Dừng ghi' khi xong."
         : "Recording live keystrokes... Click 'Stop Recording' when done.";
   }
+  syncDesktopRawKeyMode();
 }
 
-function handleMacroRecordEvent(e, isUp) {
-  if (!macroRecording || state.activeTab !== "macros") return;
-  e.preventDefault();
-  e.stopPropagation();
-  if (!isUp && e.repeat) return;
+function createMacroStepChip(activeMacro, ev, stepIdx) {
+  const chip = document.createElement("button");
+  chip.className = "chip";
+  chip.title = state.lang === "vi" ? "Nhấp để xóa bước này" : "Click to remove step";
+  const arrow = ev.isUp ? "↑" : "↓";
+  chip.textContent = `${hidUsageName(ev.code)} ${arrow} ${ev.delay}ms ×`;
+  chip.addEventListener("click", () => {
+    const idx = activeMacro.events.indexOf(ev);
+    if (idx !== -1) activeMacro.events.splice(idx, 1);
+    else activeMacro.events.splice(stepIdx, 1);
+    renderMacroEditor();
+  });
+  return chip;
+}
 
-  const hid = DOM_CODE_TO_HID[e.code] ?? DOM_MOD_CODE_TO_HID[e.code];
+function processMacroRecordKey(code, isUp, isRepeat = false) {
+  if (!macroRecording || state.activeTab !== "macros") return;
+  if (!isUp && isRepeat) return;
+
+  const hid = DOM_CODE_TO_HID[code] ?? DOM_MOD_CODE_TO_HID[code];
   if (hid === undefined) return;
 
   const activeMacro = state.macros[state.selectedMacroIdx];
   if (!activeMacro) return;
 
-  const now = performance.now();
-  if (macroRecHasEvent && macroRecLastTime !== null && activeMacro.events.length > 0) {
-    const dt = Math.max(1, Math.min(65535, Math.round(now - macroRecLastTime)));
-    activeMacro.events[activeMacro.events.length - 1].delay = dt;
+  // Enforce clean Down/Up pairing: ignore duplicate Downs and orphan Ups
+  if (!isUp) {
+    if (macroRecHeld.has(hid)) return;
+    macroRecHeld.add(hid);
+  } else {
+    if (!macroRecHeld.has(hid)) return;
+    macroRecHeld.delete(hid);
   }
 
-  activeMacro.events.push({
-    code: hid,
-    isUp,
-    type: 0,
-    delay: 20,
-  });
+  const now = performance.now();
+  const stepList = $("macroStepList");
+  if (macroRecHasEvent && macroRecLastTime !== null && activeMacro.events.length > 0) {
+    const dt = Math.max(1, Math.min(65535, Math.round(now - macroRecLastTime)));
+    const prevEv = activeMacro.events[activeMacro.events.length - 1];
+    prevEv.delay = dt;
+    if (stepList && stepList.lastElementChild && stepList.lastElementChild.classList.contains("chip")) {
+      const arrow = prevEv.isUp ? "↑" : "↓";
+      stepList.lastElementChild.textContent = `${hidUsageName(prevEv.code)} ${arrow} ${prevEv.delay}ms ×`;
+    }
+  }
+
+  const ev = { code: hid, isUp, type: 0, delay: 20 };
+  const wasEmpty = activeMacro.events.length === 0;
+  activeMacro.events.push(ev);
   macroRecLastTime = now;
   macroRecHasEvent = true;
 
-  renderMacroEditor();
-  renderMacroKeyTiles();
+  // O(1) incremental DOM append during live recording (prevents UI lag)
+  if (stepList) {
+    if (wasEmpty) stepList.innerHTML = "";
+    stepList.appendChild(createMacroStepChip(activeMacro, ev, activeMacro.events.length - 1));
+    stepList.scrollTop = stepList.scrollHeight;
+  }
+  updateMacroMemoryUI();
+
   const st = $("macroRecordStatus");
   if (st) {
     st.textContent =
@@ -751,6 +817,13 @@ function handleMacroRecordEvent(e, isUp) {
         ? `Đang ghi... (${activeMacro.events.length} bước)`
         : `Recording... (${activeMacro.events.length} steps)`;
   }
+}
+
+function handleMacroRecordEvent(e, isUp) {
+  if (!macroRecording || state.activeTab !== "macros") return;
+  e.preventDefault();
+  e.stopPropagation();
+  processMacroRecordKey(e.code, isUp, e.repeat);
 }
 
 function renderMacroEditor() {
@@ -781,16 +854,7 @@ function renderMacroEditor() {
   }
 
   activeMacro.events.forEach((ev, stepIdx) => {
-    const chip = document.createElement("button");
-    chip.className = "chip";
-    chip.title = state.lang === "vi" ? "Nhấp để xóa bước này" : "Click to remove step";
-    const arrow = ev.isUp ? "↑" : "↓";
-    chip.textContent = `${hidUsageName(ev.code)} ${arrow} ${ev.delay}ms ×`;
-    chip.addEventListener("click", () => {
-      activeMacro.events.splice(stepIdx, 1);
-      renderMacroEditor();
-    });
-    stepList.appendChild(chip);
+    stepList.appendChild(createMacroStepChip(activeMacro, ev, stepIdx));
   });
 }
 
@@ -1334,6 +1398,10 @@ function switchTab(tabName) {
   document.querySelectorAll(".via-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `panel-${tabName}`);
   });
+  if (tabName === "tester" && document.activeElement && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
+  syncDesktopRawKeyMode();
   renderKeyboard();
 }
 
@@ -1584,8 +1652,16 @@ function wireEvents() {
 
   $("btnFlashMacros").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
+    if (macroRecording) stopMacroRecording();
     try {
-      await dev.writeMacros(state.macros);
+      const sanitized = await dev.writeMacros(state.macros);
+      if (Array.isArray(sanitized)) {
+        for (let i = 0; i < Math.min(sanitized.length, state.macros.length); i++) {
+          state.macros[i].events = sanitized[i].events;
+        }
+        renderMacroEditor();
+        renderMacroKeyTiles();
+      }
       showToast(t("msgMacroSaved"));
     } catch (err) {
       showToast(err.message, true);
@@ -1729,6 +1805,7 @@ function wireEvents() {
   });
   $("testerLockKeys").addEventListener("change", (e) => {
     testerState.lockKeys = e.target.checked;
+    syncDesktopRawKeyMode();
   });
   $("testerSoundEnabled").addEventListener("change", (e) => {
     testerState.soundEnabled = e.target.checked;
@@ -1937,7 +2014,7 @@ function resetKeyTester() {
   renderKeyboard();
 }
 
-function renderKeyTesterUI() {
+function renderKeyTesterUI(newHistoryItem = null) {
   $("testerTestedCount").textContent = `${testerState.tested.size} / 81`;
   $("testerTotalPresses").textContent = String(testerState.totalPresses);
 
@@ -1950,16 +2027,20 @@ function renderKeyTesterUI() {
   const badge = $("testerStatusBadge");
   const statusTxt = $("testerStatusText");
   const listEl = $("testerChatterList");
-  listEl.innerHTML = "";
 
   if (chatterEntries.length === 0) {
     badge.className = "status-pill connected";
+    badge.style.borderColor = "";
+    badge.style.color = "";
     statusTxt.textContent = t("testerStatusClean");
-    const empty = document.createElement("span");
-    empty.className = "muted";
-    empty.style.fontSize = "12px";
-    empty.textContent = t("testerChatterEmpty");
-    listEl.appendChild(empty);
+    if (!newHistoryItem || listEl.children.length === 0) {
+      listEl.innerHTML = "";
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.style.fontSize = "12px";
+      empty.textContent = t("testerChatterEmpty");
+      listEl.appendChild(empty);
+    }
   } else {
     badge.className = "status-pill";
     badge.style.borderColor = "#ef4444";
@@ -1968,36 +2049,44 @@ function renderKeyTesterUI() {
       state.lang === "vi"
         ? `Phát hiện ${chatterEntries.length} phím bị Double-Click!`
         : `${chatterEntries.length} chattering key(s) detected!`;
-    for (const s of chatterEntries) {
-      const chip = document.createElement("span");
-      chip.className = "chip tester-chip-chatter";
-      chip.textContent = `⚠️ ${s.label} — ${s.chatterCount}x (min ${Math.round(s.minGapMs)} ms)`;
-      listEl.appendChild(chip);
+    if (!newHistoryItem || newHistoryItem.isChatter) {
+      listEl.innerHTML = "";
+      for (const s of chatterEntries) {
+        const chip = document.createElement("span");
+        chip.className = "chip tester-chip-chatter";
+        chip.textContent = `⚠️ ${s.label} — ${s.chatterCount}x (min ${Math.round(s.minGapMs)} ms)`;
+        listEl.appendChild(chip);
+      }
     }
   }
 
   const histEl = $("testerHistory");
-  histEl.innerHTML = "";
-  for (const item of testerState.history) {
+  if (newHistoryItem) {
     const chip = document.createElement("span");
-    chip.className = `chip ${item.isChatter ? "tester-chip-chatter" : "tester-chip-ok"}`;
-    const gapStr = item.gapMs !== null ? ` • ${Math.round(item.gapMs)}ms` : "";
-    chip.textContent = `${item.isChatter ? "⚠️ " : ""}${item.label}${gapStr}`;
-    histEl.appendChild(chip);
+    chip.className = `chip ${newHistoryItem.isChatter ? "tester-chip-chatter" : "tester-chip-ok"}`;
+    const gapStr = newHistoryItem.gapMs !== null ? ` • ${Math.round(newHistoryItem.gapMs)}ms` : "";
+    chip.textContent = `${newHistoryItem.isChatter ? "⚠️ " : ""}${newHistoryItem.label}${gapStr}`;
+    histEl.prepend(chip);
+    while (histEl.children.length > 48) histEl.lastElementChild.remove();
+  } else {
+    histEl.innerHTML = "";
+    for (const item of testerState.history) {
+      const chip = document.createElement("span");
+      chip.className = `chip ${item.isChatter ? "tester-chip-chatter" : "tester-chip-ok"}`;
+      const gapStr = item.gapMs !== null ? ` • ${Math.round(item.gapMs)}ms` : "";
+      chip.textContent = `${item.isChatter ? "⚠️ " : ""}${item.label}${gapStr}`;
+      histEl.appendChild(chip);
+    }
   }
 }
 
-window.addEventListener("keydown", (e) => {
-  if (macroRecording && state.activeTab === "macros") {
-    handleMacroRecordEvent(e, false);
-    return;
-  }
+function processKeyTesterDown(rawCode, rawKey, isRepeat = false) {
   if (state.activeTab !== "tester") return;
-  if (testerState.lockKeys) e.preventDefault();
-  if (e.repeat) return;
+  if (isRepeat) return;
 
   const now = performance.now();
-  const code = e.code || e.key;
+  const code = rawCode || rawKey;
+  if (!code) return;
   const uiIdx = DOM_CODE_TO_UI[code];
   const layoutKey = uiIdx !== undefined ? NT75_LAYOUT.find((k) => k.uiIndex === uiIdx) : null;
   const label = layoutKey ? layoutKey.label : code;
@@ -2038,22 +2127,18 @@ window.addEventListener("keydown", (e) => {
     }
   }
 
-  testerState.history.unshift({ label, code, gapMs, isChatter });
+  const historyItem = { label, code, gapMs, isChatter };
+  testerState.history.unshift(historyItem);
   if (testerState.history.length > 48) testerState.history.pop();
   playTesterKeySound(isChatter);
-  renderKeyTesterUI();
-}, true);
+  renderKeyTesterUI(historyItem);
+}
 
-window.addEventListener("keyup", (e) => {
-  if (macroRecording && state.activeTab === "macros") {
-    handleMacroRecordEvent(e, true);
-    return;
-  }
+function processKeyTesterUp(rawCode, rawKey) {
   if (state.activeTab !== "tester") return;
-  if (testerState.lockKeys) e.preventDefault();
-
   const now = performance.now();
-  const code = e.code || e.key;
+  const code = rawCode || rawKey;
+  if (!code) return;
   const st = testerState.keyStats.get(code);
   if (st) st.lastUp = now;
 
@@ -2063,6 +2148,51 @@ window.addEventListener("keyup", (e) => {
     const vis = keycapVisuals.get(uiIdx);
     if (vis && vis.el) vis.el.classList.remove("test-pressed");
   }
+}
+
+// In Electron Desktop App, receive Chromium-level raw keyDown/keyUp directly from main process
+if (isDesktopRawKeySupported()) {
+  window.nt75Desktop.onRawKey((input) => {
+    const isUp = input.type === "keyUp";
+    if (macroRecording && state.activeTab === "macros") {
+      processMacroRecordKey(input.code, isUp, input.isAutoRepeat);
+      return;
+    }
+    if (state.activeTab === "tester") {
+      if (isUp) processKeyTesterUp(input.code, input.key);
+      else processKeyTesterDown(input.code, input.key, input.isAutoRepeat);
+    }
+  });
+}
+
+window.addEventListener("keydown", (e) => {
+  if (macroRecording && state.activeTab === "macros") {
+    if (isDesktopRawKeySupported()) {
+      e.preventDefault();
+      return;
+    }
+    handleMacroRecordEvent(e, false);
+    return;
+  }
+  if (state.activeTab !== "tester") return;
+  if (testerState.lockKeys) e.preventDefault();
+  if (isDesktopRawKeySupported()) return;
+  processKeyTesterDown(e.code, e.key, e.repeat);
+}, true);
+
+window.addEventListener("keyup", (e) => {
+  if (macroRecording && state.activeTab === "macros") {
+    if (isDesktopRawKeySupported()) {
+      e.preventDefault();
+      return;
+    }
+    handleMacroRecordEvent(e, true);
+    return;
+  }
+  if (state.activeTab !== "tester") return;
+  if (testerState.lockKeys) e.preventDefault();
+  if (isDesktopRawKeySupported()) return;
+  processKeyTesterUp(e.code, e.key);
 }, true);
 
 // Bootstrap

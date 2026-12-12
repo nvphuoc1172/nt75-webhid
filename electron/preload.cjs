@@ -7,4 +7,14 @@ contextBridge.exposeInMainWorld("nt75Desktop", {
     if (typeof callback !== "function") return;
     ipcRenderer.on("nt75-global-tg", (_event, layerIdx) => callback(layerIdx));
   },
+  setRawKeyMode(active, preventDefault = true) {
+    ipcRenderer.send("nt75-raw-key-mode", {
+      active: Boolean(active),
+      preventDefault: Boolean(preventDefault),
+    });
+  },
+  onRawKey(callback) {
+    if (typeof callback !== "function") return;
+    ipcRenderer.on("nt75-raw-key", (_event, payload) => callback(payload));
+  },
 });

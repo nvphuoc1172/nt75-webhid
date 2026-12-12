@@ -7,6 +7,7 @@ const {
   session,
   globalShortcut,
   desktopCapturer,
+  ipcMain,
 } = require("electron");
 const path = require("path");
 
@@ -16,6 +17,14 @@ const ICON_PATH = path.join(__dirname, "icon.png");
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let rawKeyCaptureMode = { active: false, preventDefault: false };
+
+ipcMain.on("nt75-raw-key-mode", (_event, opts) => {
+  rawKeyCaptureMode = {
+    active: Boolean(opts && opts.active),
+    preventDefault: Boolean(opts && opts.preventDefault),
+  };
+});
 
 // Ensure single instance
 const gotLock = app.requestSingleInstanceLock();
@@ -155,6 +164,24 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, "..", "index.html"));
+
+  // Forward raw Chromium keyDown/keyUp directly for Key Tester & Macro Recorder
+  // (bypasses DOM focus quirks and Linux XWayland IME interference)
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (!rawKeyCaptureMode.active) return;
+    if (input.type !== "keyDown" && input.type !== "keyUp") return;
+    if (rawKeyCaptureMode.preventDefault) {
+      event.preventDefault();
+    }
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("nt75-raw-key", {
+        type: input.type,
+        code: input.code || "",
+        key: input.key || "",
+        isAutoRepeat: Boolean(input.isAutoRepeat),
+      });
+    }
+  });
 
   // Minimize to tray on close so global TG0/TG1/TG2 & Music LED keep working
   mainWindow.on("close", (event) => {

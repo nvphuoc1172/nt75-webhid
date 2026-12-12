@@ -794,24 +794,41 @@ function renderRgbPreviewFrame(nowMs) {
       intensity = Math.max(0, Math.min(1, intensity)) * brightScale;
     }
 
-    const rr = Math.round(r * intensity);
-    const gg = Math.round(g * intensity);
-    const bb = Math.round(b * intensity);
-    const sum = rr + gg + bb;
+    // Keep pure saturated RGB color (never muddy/brown from multiplying RGB down!)
+    // and modulate LED opacity + luminous halo + under-keycap plate bleed so it pops on all 6 cases.
+    const alpha = Math.max(0, Math.min(1, intensity));
+    const maxCh = Math.max(r, g, b);
+    if (alpha > 0.04 && maxCh > 8) {
+      // Boost pale/mid colors slightly for crisp emissive LED look
+      const boost = maxCh < 220 ? 220 / maxCh : 1;
+      const lr = Math.min(255, Math.round(r * boost));
+      const lg = Math.min(255, Math.round(g * boost));
+      const lb = Math.min(255, Math.round(b * boost));
+      const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
 
-    if (sum > 8) {
-      const rgbStr = `rgb(${rr}, ${gg}, ${bb})`;
-      vis.led.style.background = rgbStr;
-      vis.led.style.boxShadow = `0 0 9px rgba(${rr}, ${gg}, ${bb}, 0.85)`;
+      vis.led.style.background = `linear-gradient(180deg, rgba(255,255,255,0.45) 0%, ${rgbStr} 45%, ${rgbStr} 100%)`;
+      vis.led.style.opacity = String(Math.min(1, 0.25 + alpha * 0.75));
+      vis.led.style.boxShadow = `0 0 ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(0.55 + alpha * 0.45).toFixed(2)})`;
+
+      const dishGlowAlpha = (0.18 + alpha * 0.42).toFixed(2);
       if (isPerKeyPainter) {
-        vis.dish.style.boxShadow = `inset 0 0 0 1.5px ${rgbStr}, inset 0 -12px 16px rgba(${rr}, ${gg}, ${bb}, 0.28)`;
+        vis.dish.style.boxShadow = `inset 0 0 0 1.5px rgba(${lr}, ${lg}, ${lb}, ${Math.min(1, 0.4 + alpha * 0.6).toFixed(2)}), inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha})`;
       } else {
-        vis.dish.style.boxShadow = `inset 0 -10px 14px rgba(${rr}, ${gg}, ${bb}, 0.22)`;
+        vis.dish.style.boxShadow = `inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha}), inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.35).toFixed(2)})`;
+      }
+
+      // Subtle under-keycap RGB bleed onto the case/plate (skips selected keycap so coral selection ring stays crisp)
+      if (!vis.el.classList.contains("selected") && !vis.el.classList.contains("fn-trigger")) {
+        vis.el.style.boxShadow = `0 2px ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.55).toFixed(2)})`;
+      } else {
+        vis.el.style.boxShadow = "";
       }
     } else {
       vis.led.style.background = "transparent";
+      vis.led.style.opacity = "0";
       vis.led.style.boxShadow = "none";
       vis.dish.style.boxShadow = "";
+      vis.el.style.boxShadow = "";
     }
   }
 }
@@ -1484,12 +1501,26 @@ function applyLiveMusicColorsToDom(colors) {
   for (const [uiIdx, vis] of keycapVisuals.entries()) {
     const c = colors[uiIdx];
     if (!c) continue;
-    const sum = c.r + c.g + c.b;
-    vis.led.style.background = sum > 6 ? `rgb(${c.r}, ${c.g}, ${c.b})` : "transparent";
-    vis.dish.style.boxShadow =
-      sum > 18
-        ? `inset 0 0 0 1px rgba(${c.r}, ${c.g}, ${c.b}, 0.85), inset 0 -10px 14px rgba(${c.r}, ${c.g}, ${c.b}, 0.25)`
-        : "";
+    const maxCh = Math.max(c.r, c.g, c.b);
+    if (maxCh > 6) {
+      const alpha = Math.min(1, maxCh / 255);
+      const boost = maxCh < 220 ? 220 / maxCh : 1;
+      const lr = Math.min(255, Math.round(c.r * boost));
+      const lg = Math.min(255, Math.round(c.g * boost));
+      const lb = Math.min(255, Math.round(c.b * boost));
+      const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
+      vis.led.style.background = `linear-gradient(180deg, rgba(255,255,255,0.45) 0%, ${rgbStr} 45%, ${rgbStr} 100%)`;
+      vis.led.style.opacity = String(Math.min(1, 0.3 + alpha * 0.7));
+      vis.led.style.boxShadow = `0 0 ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, 0.9)`;
+      vis.dish.style.boxShadow = `inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(0.35 + alpha * 0.5).toFixed(2)}), inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${(0.2 + alpha * 0.4).toFixed(2)})`;
+      vis.el.style.boxShadow = `0 2px ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.55).toFixed(2)})`;
+    } else {
+      vis.led.style.background = "transparent";
+      vis.led.style.opacity = "0";
+      vis.led.style.boxShadow = "none";
+      vis.dish.style.boxShadow = "";
+      vis.el.style.boxShadow = "";
+    }
   }
 }
 

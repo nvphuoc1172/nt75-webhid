@@ -15,32 +15,39 @@
 2. **Ánh xạ phím & 3 Layer lưu trực tiếp trên Flash (`CMD 0x08` / `CMD 0x09`):**
    - Đầy đủ phím chuẩn, phím **Blank (`KC_NO`)** & **`▽` (`KC_TRNS`)** giống `usevia.app`, tổ hợp `Ctrl/Shift/Alt/Win + Phím`, đa phương tiện, văn phòng, Macro (`M1–M8`), chuột, nguồn hệ thống, mục **Đặc biệt** (gồm **Toggle Mic**, **Toggle Touchpad**, **Fn**, **TG0 / TG1 / TG2**), và nhập mã Hex 3-byte.
    - Đọc/ghi độc lập cả 3 vùng Flash trên chip (`0x0000` Layer 0 / `0x0200` Layer 1 / `0x0400` Layer 2), hỗ trợ nút **Đặt lại Layer này** để khôi phục riêng từng Layer mà không mất cấu hình Layer khác.
-3. **Macro phần cứng lưu trực tiếp trong chip (`CMD 0x15`):**
-   - Tạo tối đa **8 chuỗi phím (`M1–M8`)** bằng cách gõ nhanh văn bản hoặc nhấn trực tiếp tổ hợp phím, chỉnh độ trễ từng bước (ms), ghi thẳng xuống flash bàn phím và gán `M1–M8` cho phím bất kỳ trong tab Keymap.
-4. **Tùy chỉnh Núm xoay (Rotary Knob):**
-   - Preset nhanh (Âm lượng, **Độ sáng màn hình**, Chuyển nhạc, Phóng to/Thu nhỏ, Hoàn tác/Lưu/Làm lại, Chuyển Tab, Cuộn trang) hoặc gán tự do cho **Xoay trái (↺) / Nhấn (●) / Xoay phải (↻)**.
-   - Tự động dò các slot phần cứng từ bảng ma trận MCU (`CMD 0x07`) và kèm **Ma trận phần cứng thô** trong tab Hệ thống.
-   - *Lưu ý firmware gốc:* Firmware `VS11K09A` nguyên bản lưu cứng tầng `Fn` nội bộ trong ROM và thường khóa cứng chiều xoay núm ngoài bảng `CMD 0x09` (chỉ ghi trực tiếp được khi bảng `CMD 0x07` có slot ẩn cho núm xoay).
-5. **Đèn nền RGB (`CMD 0x06`), Tô màu từng phím (`CMD 0x0B` + `CMD 0x1B`) & Nháy LED theo nhạc (`CMD 0x12`):**
+3. **Macro phần cứng lưu trực tiếp trong chip (`CMD 0x14` / `CMD 0x15`):**
+   - Hỗ trợ **5 chế độ chạy** (chạy 1 lần, lặp N lần, lặp khi giữ phím, bật/tắt lặp, phát nhanh), đọc lại macro đang lưu trên chip (`CMD 0x14`), ghi thời gian thực (**Real-time Recorder**), nhập chuỗi văn bản, hiển thị thanh dung lượng bộ nhớ Flash.
+4. **Key Tester (Kiểm tra phím & phát hiện double-click/chatter):**
+   - Kiểm tra trực tiếp 82 phím theo thời gian thực, đo độ trễ giữa hai lần nhấn để phát hiện lỗi **chatter / double-click** kèm âm thanh phản hồi.
+5. **Đèn nền RGB (`CMD 0x06`), Tô màu từng phím (`CMD 0x0B` + `CMD 0x1B`) & Nháy LED theo nhạc (`CMD 0x12` / `CMD 0x13`):**
    - 20 chế độ hiệu ứng chuẩn `default_light.json`, độ sáng (0–4), tốc độ (0–4), hướng chạy, đa sắc/đơn sắc, bảng chọn màu RGB.
    - **Tô màu từng phím (Per-Key Custom RGB):** Tự động đọc bảng ánh xạ LED `CMD 0x1B` để sơn đúng từng phím và lưu xuống Group 1–4 (`CMD 0x0B`).
-   - **Nháy LED theo nhạc (Audio Wave — chuẩn NT75 Pro):** Phân tích phổ âm thanh FFT 16 dải ngay trong trình duyệt (Web Audio API — 100% offline), hỗ trợ 3 nguồn (**Âm thanh hệ thống / Tab nhạc**, **Micro**, **Nhạc mẫu kiểm thử**), 6 kiểu hiệu ứng, 6 bảng màu + tùy chỉnh màu tiền cảnh/nền, chạy nền bằng Web Worker (`js/music_worker.js`) để chuyển tab hoặc thu nhỏ trình duyệt vẫn nháy mượt qua `CMD 0x12`, và thoát sạch bằng `CMD 0x13` (không ghi mòn Flash).
-   - **Chạy độc lập trên Linux không cần trình duyệt (`nt75-music.py`):** Tự động thu **audio tổng toàn hệ thống** (PipeWire/PulseAudio `@DEFAULT_MONITOR@`) và đẩy `CMD 0x12` thẳng xuống `/dev/hidraw*`, đóng hẳn Chrome bàn phím vẫn nháy; bấm `q` / `Ctrl+C` tự gửi `CMD 0x13` khôi phục đèn cũ.
-6. **Hệ thống & Tương thích JSON:**
-   - Khóa phím Windows (`WinLock`), đảo `WASD ↔ Mũi tên`, chuyển `NKRO / 6KRO`, chỉnh `Polling Rate` (`1000/500/250/125Hz`).
-   - Nhập / Xuất tệp JSON tương thích `nt75.json` (kèm cả Macro & Knob).
-   - **Chế độ Mô phỏng (Demo Mode)** & **Nhật ký gói tin USB HID** theo thời gian thực.
+   - **Nháy LED theo nhạc (Audio Wave — chuẩn NT75 Pro):** Phân tích phổ âm thanh FFT 16 dải ngay trong ứng dụng (100% offline), gồm cả chế độ **10 ngón** & **ngưỡng im lặng (Silence Gate)**, chạy nền bằng Web Worker (`js/music_worker.js`) qua `CMD 0x12` và thoát sạch bằng `CMD 0x13` (không ghi mòn Flash).
+   - **Chạy độc lập trên Linux (`nt75-music.py`) & Chuyển Layer (`nt75-layer-switch.py`):** Thu trực tiếp **audio tổng toàn hệ thống** (PipeWire/PulseAudio) mà không cần trình duyệt; hỗ trợ chuyển Layer nóng trên cả Windows và Linux.
+6. **Hệ thống, Ứng dụng Desktop (Electron) & Tương thích JSON:**
+   - Khóa phím Windows (`WinLock`), đảo `WASD ↔ Mũi tên`, chuyển `NKRO / 6KRO`, chỉnh `Polling Rate` (`1000/500/250/125Hz`), auto-advance khi gán phím.
+   - Đóng gói ứng dụng Desktop độc lập cho **Windows (`.exe` Setup & Portable)** và **Linux (`.deb` & `.AppImage`)** hỗ trợ chạy khay hệ thống, tự nhận WebHID và phím tắt chuyển Layer toàn cục (`F16/F17/F18`).
+   - Nhập / Xuất tệp JSON tương thích `nt75.json`, **Chế độ Mô phỏng (Demo Mode)** & **Nhật ký gói tin USB HID**.
 
 ## Cách chạy
 
-### Trên Windows
+### Cách 1 — Tải ứng dụng Desktop cài sẵn (Khuyên dùng)
+Tải bản mới nhất tại mục **[Releases](https://github.com/nvphuoc1172/nt75-webhid/releases)**:
+- **Windows:** Chạy `NT75-Keymap-Portable-...-win-x64.exe` (chạy ngay không cần cài) hoặc `NT75.Keymap.Configurator.Setup....exe`.
+- **Linux (Ubuntu/Debian):**
+  - **Gói `.deb`:** Cài bằng `sudo apt install ./nt75-webhid_1.0.4_amd64.deb` — tự động cấu hình `chrome-sandbox` / profile AppArmor (Ubuntu 24.04+) và cài sẵn udev rule `70-nt75.rules`.
+  - **Gói `.AppImage`:** Chạy `chmod +x NT75.Keymap.Configurator-*.AppImage && ./NT75.Keymap.Configurator-*.AppImage` (tự động xử lý sandbox trên Ubuntu 24.04+, không cần thêm `--no-sandbox`; chỉ cần cài 1 lần `70-nt75.rules` ở bước dưới để cấp quyền WebHID).
+
+### Cách 2 — Chạy bản WebHID cục bộ (không cài Electron)
+
+#### Trên Windows
 1. Cắm bàn phím NT75 qua cáp USB.
 2. Nhấp đúp vào `run-windows.bat` (hoặc chạy `python serve-local.py` trong terminal).
 3. Trình duyệt Chrome/Edge sẽ mở `http://127.0.0.1:8765/`.
 4. Bấm **Kết nối NT75 (WebHID)** → chọn thiết bị **Next Time 75** (`VID 0x320F`, `PID 0x5055`).
 5. Cấu hình xong, bấm **Lưu xuống phím**, sau đó **đóng cửa sổ terminal** để tắt hoàn toàn server cục bộ.
 
-### Trên Linux
+#### Trên Linux
 1. Cấp quyền truy cập `hidraw` cho người dùng hiện tại (chỉ cần làm 1 lần — lưu ý tên tệp phải đánh số `< 73` như `70-nt75.rules` để chạy trước `73-seat-late.rules` của `systemd-udev`):
    ```bash
    sudo rm -f /etc/udev/rules.d/99-nt75.rules
@@ -67,5 +74,5 @@
   - `0x0B` Write Per-Key Custom RGB (`addr = group * 0x200`)
   - `0x12` Stream Live RGB Frame (Audio Wave / Music Reactive — ghi thẳng XRAM LED, không cần Begin/End mỗi khung hình, không ghi mòn Flash)
   - `0x13` Exit Live RGB Mode (xóa cờ live RGB trên chip và khôi phục ngay hiệu ứng RGB đã lưu)
-  - `0x15` Write Onboard Hardware Macros (`0xAA 0x55` header + offset table + 4B events)
+  - `0x14` / `0x15` Read/Write Onboard Hardware Macros (`0xAA 0x55` header + offset table + 4B events)
   - `0x1B` Read Hardware LED Index Lookup Table

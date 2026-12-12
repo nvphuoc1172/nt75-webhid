@@ -38,13 +38,20 @@ function setupWebHidPermissions() {
   ses.on("select-hid-device", (event, details, callback) => {
     event.preventDefault();
     const list = details.deviceList || [];
+    const exactVendorCol = list.find(
+      (d) =>
+        d.vendorId === 0x320f &&
+        (d.productId === 0x5055 || d.productId === 0x5001) &&
+        Array.isArray(d.collections) &&
+        d.collections.some((c) => c.usagePage === 0xff1c)
+    );
     const exact = list.find(
       (d) =>
         d.vendorId === 0x320f &&
         (d.productId === 0x5055 || d.productId === 0x5001)
     );
     const vendorMatch = list.find((d) => NT75_VIDS.has(d.vendorId));
-    const chosen = exact || vendorMatch || list[0];
+    const chosen = exactVendorCol || exact || vendorMatch || list[0];
     callback(chosen ? chosen.deviceId : "");
   });
 
@@ -93,35 +100,39 @@ function registerGlobalTgShortcuts() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 });
-  tray = new Tray(icon);
-  tray.setToolTip("NT75 Keymap Configurator");
-  const contextMenu = Menu.buildFromTemplate([
-    {
-      label: "Mở NT75 Keymap Configurator",
-      click: () => {
-        if (mainWindow) {
-          mainWindow.show();
-          mainWindow.focus();
-        }
+  try {
+    const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 });
+    tray = new Tray(icon);
+    tray.setToolTip("NT75 Keymap Configurator");
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: "Mở NT75 Keymap Configurator",
+        click: () => {
+          if (mainWindow) {
+            mainWindow.show();
+            mainWindow.focus();
+          }
+        },
       },
-    },
-    { type: "separator" },
-    {
-      label: "Thoát hoàn toàn",
-      click: () => {
-        isQuitting = true;
-        app.quit();
+      { type: "separator" },
+      {
+        label: "Thoát hoàn toàn",
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
       },
-    },
-  ]);
-  tray.setContextMenu(contextMenu);
-  tray.on("double-click", () => {
-    if (mainWindow) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
-  });
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on("double-click", () => {
+      if (mainWindow) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+  } catch (_) {
+    tray = null;
+  }
 }
 
 function createWindow() {

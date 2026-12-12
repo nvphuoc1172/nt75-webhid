@@ -1,6 +1,6 @@
 {
   "name": "nt75-webhid",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Offline WebHID configurator for Epomaker / Next Time 75 (EVision VS11K09A)",
   "private": true,
   "type": "module",
@@ -25,6 +25,7 @@
     "appId": "com.nvphuoc1172.nt75-keymap",
     "productName": "NT75 Keymap Configurator",
     "compression": "maximum",
+    "afterPack": "electron/after-pack.cjs",
     "directories": {
       "output": "dist"
     },
@@ -79,6 +80,10 @@
           "to": "70-nt75.rules"
         }
       ]
+    },
+    "deb": {
+      "afterInstall": "electron/after-install.sh",
+      "afterRemove": "electron/after-remove.sh"
     }
   },
   "keywords": [

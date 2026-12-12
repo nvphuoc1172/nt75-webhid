@@ -409,7 +409,7 @@ function renderKeyboard() {
     }
     dish.appendChild(led);
     el.appendChild(dish);
-    keycapVisuals.set(k.uiIndex, { el, dish, led });
+    keycapVisuals.set(k.uiIndex, { el, dish, led, x: k.x + k.w * 0.5, row: k.row });
 
     if (state.activeTab === "tester") {
       if (testerState.tested.has(k.uiIndex)) el.classList.add("test-tested");
@@ -418,6 +418,9 @@ function renderKeyboard() {
     }
 
     el.addEventListener("click", () => {
+      if (state.config.ledModeHw === 7 || state.config.ledModeHw === 8 || state.config.ledModeHw === 9) {
+        triggerRgbReactivePulse(k.uiIndex);
+      }
       if (state.activeTab === "tester") return;
       if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         state.perKeyColors[k.uiIndex] = {
@@ -452,6 +455,265 @@ function renderKeyboard() {
     renderSelectedKeyPanel();
   });
   chassis.appendChild(knobEl);
+
+  if (!musicEngine.running) {
+    renderRgbPreviewFrame(performance.now());
+  }
+}
+
+/* ==================== LIVE RGB EFFECT PREVIEW ENGINE ==================== */
+const rgbPreviewState = {
+  rafId: null,
+  lastFrameMs: 0,
+  pulses: [], // { x, row, t0, hue }
+  lastAutoPulseMs: 0,
+};
+
+function hslToRgbTuple(h, s, l) {
+  const hue = ((h % 360) + 360) % 360 / 360;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const f = (t) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [Math.round(f(hue + 1 / 3) * 255), Math.round(f(hue) * 255), Math.round(f(hue - 1 / 3) * 255)];
+}
+
+function triggerRgbReactivePulse(uiIdx) {
+  const vis = keycapVisuals.get(uiIdx);
+  if (!vis) return;
+  rgbPreviewState.pulses.push({
+    x: vis.x,
+    row: vis.row,
+    t0: performance.now(),
+    hue: (performance.now() * 0.15 + vis.x * 22) % 360,
+  });
+  if (rgbPreviewState.pulses.length > 10) rgbPreviewState.pulses.shift();
+}
+
+function renderRgbPreviewFrame(nowMs) {
+  if (musicEngine.running || keycapVisuals.size === 0) return;
+
+  const c = state.config;
+  const mode = Number(c.ledModeHw) || 0;
+  const brightScale = mode === 21 || c.brightness === 0 ? 0 : Math.max(0.22, (c.brightness || 4) / 4);
+  const speedMul = 0.45 + (c.speed ?? 2) * 0.45;
+  const dir = c.direction === 1 ? -1 : 1;
+  const t = (nowMs / 1000) * speedMul;
+  const useMulti = Boolean(c.multiColor) || mode === 4;
+  const isPerKeyPainter = state.activeTab === "backlight" && mode === 20;
+
+  // Periodic gentle demo pulse for reactive modes (7=Reaction, 8=Ripples, 9=Traverse)
+  if ((mode === 7 || mode === 8 || mode === 9) && nowMs - rgbPreviewState.lastAutoPulseMs > 1800 / speedMul) {
+    rgbPreviewState.lastAutoPulseMs = nowMs;
+    const keys = Array.from(keycapVisuals.values());
+    const pick = keys[Math.floor(Math.random() * keys.length)];
+    if (pick) {
+      rgbPreviewState.pulses.push({ x: pick.x, row: pick.row, t0: nowMs, hue: (nowMs * 0.12) % 360 });
+      if (rgbPreviewState.pulses.length > 8) rgbPreviewState.pulses.shift();
+    }
+  }
+  rgbPreviewState.pulses = rgbPreviewState.pulses.filter((p) => nowMs - p.t0 < 1600);
+
+  for (const [uiIdx, vis] of keycapVisuals.entries()) {
+    let r = 0, g = 0, b = 0;
+    let intensity = 1;
+
+    if (brightScale === 0) {
+      intensity = 0;
+    } else if (mode === 20) {
+      const pc = state.perKeyColors[uiIdx] || { r: 0, g: 0, b: 0 };
+      r = pc.r; g = pc.g; b = pc.b;
+      intensity = (r + g + b) > 6 ? brightScale : 0;
+    } else if (mode === 29) {
+      // Idle Audio Wave standby glow
+      const hue = (vis.x * 20 + t * 50) % 360;
+      [r, g, b] = hslToRgbTuple(hue, 0.9, 0.52);
+      intensity = 0.35 * brightScale;
+    } else {
+      let hue = 0;
+      const nx = vis.x / 16.25;
+      const ny = vis.row / 5;
+      const dx = vis.x - 8.1;
+      const dy = (vis.row - 2.5) * 1.4;
+      const dist = Math.hypot(dx, dy);
+
+      switch (mode) {
+        case 1: // Corrugated Wave (Sóng lượn)
+          hue = (nx * 320 + ny * 90 - dir * t * 140) % 360;
+          intensity = 0.72 + 0.28 * Math.sin(nx * 6 - dir * t * 4);
+          break;
+        case 2: // Cloud (Mây trôi)
+          hue = (nx * 240 - dir * t * 90 + Math.sin(ny * 3 + t) * 40) % 360;
+          intensity = 0.55 + 0.45 * Math.sin(nx * 4.5 + ny * 2 - dir * t * 2.6);
+          break;
+        case 3: { // Serpentine (Xoắn ốc)
+          const snakePos = (vis.row % 2 === 0 ? nx : 1 - nx) + vis.row;
+          hue = (snakePos * 75 - dir * t * 160) % 360;
+          intensity = 0.5 + 0.5 * Math.sin(snakePos * 3 - dir * t * 5);
+          break;
+        }
+        case 4: // Spectrum (Quang phổ)
+          hue = (t * 75) % 360;
+          intensity = 1;
+          break;
+        case 5: // Breath (Hơi thở)
+          hue = (t * 30) % 360;
+          intensity = 0.1 + 0.9 * (0.5 + 0.5 * Math.sin(t * 2.4));
+          break;
+        case 6: // Static (Sáng tĩnh)
+          hue = nx * 300;
+          intensity = 1;
+          break;
+        case 7: // Reaction (Phản hồi phím)
+          intensity = 0.08;
+          for (const p of rgbPreviewState.pulses) {
+            const age = (nowMs - p.t0) / 1000;
+            const d = Math.hypot(vis.x - p.x, vis.row - p.row);
+            if (d < 0.9) {
+              const v = Math.max(0, 1 - age * 1.3);
+              if (v > intensity) { intensity = v; hue = p.hue; }
+            }
+          }
+          break;
+        case 8: // Ripples (Gợn nước)
+          intensity = 0.06;
+          for (const p of rgbPreviewState.pulses) {
+            const age = (nowMs - p.t0) / 1000;
+            const radius = age * 13 * speedMul;
+            const d = Math.hypot(vis.x - p.x, (vis.row - p.row) * 1.25);
+            const ring = Math.max(0, 1 - Math.abs(d - radius) / 1.8) * Math.max(0, 1 - age * 0.85);
+            if (ring > intensity) { intensity = ring; hue = (p.hue + d * 24) % 360; }
+          }
+          break;
+        case 9: // Traverse (Xuyên phá)
+          intensity = 0.06;
+          for (const p of rgbPreviewState.pulses) {
+            const age = (nowMs - p.t0) / 1000;
+            if (Math.abs(vis.row - p.row) < 0.5) {
+              const spread = age * 18 * speedMul;
+              const d = Math.abs(vis.x - p.x);
+              const beam = Math.max(0, 1 - Math.abs(d - spread) / 2.0) * Math.max(0, 1 - age * 0.9);
+              if (beam > intensity) { intensity = beam; hue = (p.hue + d * 18) % 360; }
+            }
+          }
+          break;
+        case 10: { // Stars (Sao băng)
+          const seed = Math.sin(uiIdx * 12.9898 + 78.233) * 43758.5453;
+          const phase = (seed - Math.floor(seed)) * 6.283;
+          const twinkle = Math.pow(Math.max(0, Math.sin(t * 2.8 + phase)), 4);
+          hue = (uiIdx * 37 + t * 40) % 360;
+          intensity = 0.12 + 0.88 * twinkle;
+          break;
+        }
+        case 11: // Flowers (Hoa nở)
+          hue = (dist * 34 - t * 140) % 360;
+          intensity = 0.45 + 0.55 * Math.sin(dist * 1.1 - t * 4.2);
+          break;
+        case 12: { // Roll (Cuộn tròn)
+          const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+          hue = (angle - dir * t * 150) % 360;
+          intensity = 0.75 + 0.25 * Math.cos((angle * Math.PI) / 180 - dir * t * 3);
+          break;
+        }
+        case 13: { // Sine Wave (Thanh sóng)
+          const waveRow = 2.5 + Math.sin(vis.x * 0.55 - dir * t * 4.2) * 2.2;
+          const prox = Math.max(0, 1 - Math.abs(vis.row - waveRow) / 1.45);
+          hue = (nx * 300 - dir * t * 110) % 360;
+          intensity = 0.14 + 0.86 * prox;
+          break;
+        }
+        case 14: { // Cartoon (Hoạt hình)
+          const band = Math.floor(nx * 5 + t * 2.2) % 5;
+          hue = band * 72;
+          intensity = 0.85;
+          break;
+        }
+        case 15: { // Rain (Mưa rơi)
+          const colSeed = ((Math.round(vis.x * 2) * 19) % 17) / 17;
+          const dropY = ((t * 3.8 + colSeed * 6) % 7) - 0.5;
+          const tail = vis.row <= dropY ? Math.max(0, 1 - (dropY - vis.row) / 2.2) : 0;
+          hue = (vis.x * 22 + 180) % 360;
+          intensity = 0.08 + 0.92 * tail;
+          break;
+        }
+        case 16: { // Scan (Quét sáng)
+          const scanX = ((Math.sin(dir * t * 2.4) + 1) / 2) * 16.25;
+          const bar = Math.max(0, 1 - Math.abs(vis.x - scanX) / 2.2);
+          hue = (scanX * 22 + t * 50) % 360;
+          intensity = 0.1 + 0.9 * bar;
+          break;
+        }
+        case 17: { // Surmount (Vượt sóng)
+          const edgeDist = Math.abs(nx - 0.5) * 2;
+          hue = (edgeDist * 260 - t * 150) % 360;
+          intensity = 0.35 + 0.65 * Math.sin(edgeDist * 5 - t * 4.5);
+          break;
+        }
+        case 18: { // Speed (Tốc độ)
+          const streak = ((t * 14 + vis.row * 3.7) % 18) - 1;
+          const trail = vis.x <= streak ? Math.max(0, 1 - (streak - vis.x) / 3.5) : 0;
+          hue = (vis.row * 60 + t * 180) % 360;
+          intensity = 0.12 + 0.88 * trail;
+          break;
+        }
+        default:
+          hue = nx * 300;
+          intensity = 1;
+          break;
+      }
+
+      if (useMulti) {
+        [r, g, b] = hslToRgbTuple(hue, 0.94, 0.56);
+      } else {
+        r = c.red;
+        g = c.green;
+        b = c.blue;
+      }
+      intensity = Math.max(0, Math.min(1, intensity)) * brightScale;
+    }
+
+    const rr = Math.round(r * intensity);
+    const gg = Math.round(g * intensity);
+    const bb = Math.round(b * intensity);
+    const sum = rr + gg + bb;
+
+    if (sum > 8) {
+      const rgbStr = `rgb(${rr}, ${gg}, ${bb})`;
+      vis.led.style.background = rgbStr;
+      vis.led.style.boxShadow = `0 0 9px rgba(${rr}, ${gg}, ${bb}, 0.85)`;
+      if (isPerKeyPainter) {
+        vis.dish.style.boxShadow = `inset 0 0 0 1.5px ${rgbStr}, inset 0 -12px 16px rgba(${rr}, ${gg}, ${bb}, 0.28)`;
+      } else {
+        vis.dish.style.boxShadow = `inset 0 -10px 14px rgba(${rr}, ${gg}, ${bb}, 0.22)`;
+      }
+    } else {
+      vis.led.style.background = "transparent";
+      vis.led.style.boxShadow = "none";
+      vis.dish.style.boxShadow = "";
+    }
+  }
+}
+
+function startRgbPreviewLoop() {
+  if (rgbPreviewState.rafId) return;
+  const tick = (nowMs) => {
+    rgbPreviewState.rafId = requestAnimationFrame(tick);
+    if (document.hidden || musicEngine.running) return;
+    const mode = Number(state.config.ledModeHw) || 0;
+    // Skip animation loop cost on purely static modes (6=Static, 20=PerKey, 21=Off)
+    if (mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) return;
+    if (nowMs - rgbPreviewState.lastFrameMs < 33) return; // ~30 FPS smooth & low CPU
+    rgbPreviewState.lastFrameMs = nowMs;
+    renderRgbPreviewFrame(nowMs);
+  };
+  rgbPreviewState.rafId = requestAnimationFrame(tick);
 }
 
 /* ==================== VIA VISUAL KEYCODE PICKER ==================== */
@@ -1760,8 +2022,8 @@ function wireEvents() {
     state.config.speed = Number(e.target.value);
     $("speedVal").textContent = `${state.config.speed} / 4`;
   });
-  $("dirLR").addEventListener("click", () => { state.config.direction = 0; syncConfigControls(); });
-  $("dirRL").addEventListener("click", () => { state.config.direction = 1; syncConfigControls(); });
+  $("dirLR").addEventListener("click", () => { state.config.direction = 0; syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
+  $("dirRL").addEventListener("click", () => { state.config.direction = 1; syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
   $("lightMultiColor").addEventListener("change", (e) => {
     state.config.multiColor = e.target.checked ? 1 : 0;
     renderKeyboard();
@@ -2409,6 +2671,7 @@ syncConfigControls();
 wireEvents();
 applyLanguage();
 renderMatrixInspector();
+startRgbPreviewLoop();
 tryAutoConnectSavedHid(true);
 
 window.addEventListener("beforeunload", () => {

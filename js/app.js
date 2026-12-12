@@ -467,7 +467,67 @@ const rgbPreviewState = {
   lastFrameMs: 0,
   pulses: [], // { x, row, t0, hue }
   lastAutoPulseMs: 0,
+  spiralIndex: new Map(), // uiIndex -> normalized [0..1] along true inward spiral
+  randomBlink: new Map(), // uiIndex -> { hue, nextMs, activeUntil }
+  rainDrops: [], // { col, row, hue, nextStepMs }
 };
+
+function buildSpiralOrderMap() {
+  // Compute true clockwise inward rectangular spiral order across the 6 rows of NT75
+  const byRow = Array.from({ length: 6 }, () => []);
+  for (const k of NT75_LAYOUT) {
+    byRow[k.row].push(k);
+  }
+  for (const r of byRow) r.sort((a, b) => a.x - b.x);
+
+  const visited = new Set();
+  const order = [];
+  let top = 0, bottom = 5;
+  while (top <= bottom) {
+    // Top row left -> right
+    for (const k of byRow[top]) {
+      if (!visited.has(k.uiIndex)) { visited.add(k.uiIndex); order.push(k.uiIndex); }
+    }
+    top++;
+    // Right edge top -> bottom
+    for (let r = top; r <= bottom; r++) {
+      for (let i = byRow[r].length - 1; i >= 0; i--) {
+        if (!visited.has(byRow[r][i].uiIndex)) {
+          visited.add(byRow[r][i].uiIndex);
+          order.push(byRow[r][i].uiIndex);
+          break;
+        }
+      }
+    }
+    // Bottom row right -> left
+    if (top <= bottom) {
+      for (let i = byRow[bottom].length - 1; i >= 0; i--) {
+        const k = byRow[bottom][i];
+        if (!visited.has(k.uiIndex)) { visited.add(k.uiIndex); order.push(k.uiIndex); }
+      }
+      bottom--;
+    }
+    // Left edge bottom -> top
+    for (let r = bottom; r >= top; r--) {
+      for (let i = 0; i < byRow[r].length; i++) {
+        if (!visited.has(byRow[r][i].uiIndex)) {
+          visited.add(byRow[r][i].uiIndex);
+          order.push(byRow[r][i].uiIndex);
+          break;
+        }
+      }
+    }
+  }
+  rgbPreviewState.spiralIndex.clear();
+  const denom = Math.max(1, order.length - 1);
+  order.forEach((uiIdx, idx) => rgbPreviewState.spiralIndex.set(uiIdx, idx / denom));
+}
+buildSpiralOrderMap();
+
+function seededHue(stepIndex) {
+  const s = Math.sin(stepIndex * 127.1 + 311.7) * 43758.5453;
+  return ((s - Math.floor(s)) * 360) % 360;
+}
 
 function hslToRgbTuple(h, s, l) {
   const hue = ((h % 360) + 360) % 360 / 360;
@@ -509,8 +569,9 @@ function renderRgbPreviewFrame(nowMs) {
   const useMulti = Boolean(c.multiColor) || mode === 4;
   const isPerKeyPainter = state.activeTab === "backlight" && mode === 20;
 
-  // Periodic gentle demo pulse for reactive modes (7=Reaction, 8=Ripples, 9=Traverse)
-  if ((mode === 7 || mode === 8 || mode === 9) && nowMs - rgbPreviewState.lastAutoPulseMs > 1800 / speedMul) {
+  // Periodic gentle demo pulse for modes 8 (Ripples) & 9 (Traverse);
+  // Mode 7 (Reaction) reacts directly to real typing on the keyboard!
+  if ((mode === 8 || mode === 9) && nowMs - rgbPreviewState.lastAutoPulseMs > 1800 / speedMul) {
     rgbPreviewState.lastAutoPulseMs = nowMs;
     const keys = Array.from(keycapVisuals.values());
     const pick = keys[Math.floor(Math.random() * keys.length)];
@@ -553,31 +614,37 @@ function renderRgbPreviewFrame(nowMs) {
           hue = (nx * 240 - dir * t * 90 + Math.sin(ny * 3 + t) * 40) % 360;
           intensity = 0.55 + 0.45 * Math.sin(nx * 4.5 + ny * 2 - dir * t * 2.6);
           break;
-        case 3: { // Serpentine (Xoắn ốc)
-          const snakePos = (vis.row % 2 === 0 ? nx : 1 - nx) + vis.row;
-          hue = (snakePos * 75 - dir * t * 160) % 360;
-          intensity = 0.5 + 0.5 * Math.sin(snakePos * 3 - dir * t * 5);
+        case 3: { // True Spiral (Xoắn ốc: bật/tắt chạy theo đường xoắn ốc)
+          const sp = rgbPreviewState.spiralIndex.get(uiIdx) ?? 0;
+          const cycle = (t * 0.45) % 2; // 0..1 filling on, 1..2 turning off
+          const pos = dir === 1 ? sp : 1 - sp;
+          const head = cycle < 1 ? cycle : cycle - 1;
+          const lit = cycle < 1 ? pos <= head : pos >= head;
+          const edgeGlow = Math.max(0, 1 - Math.abs(pos - head) * 10);
+          hue = (sp * 360 + t * 60) % 360;
+          intensity = lit ? 0.85 + 0.15 * edgeGlow : edgeGlow * 0.4;
           break;
         }
-        case 4: // Spectrum (Quang phổ)
-          hue = (t * 75) % 360;
+        case 4: // Spectrum (Quang phổ — tốc độ 1/2 cho khớp phím thật)
+          hue = (t * 36) % 360;
           intensity = 1;
           break;
-        case 5: // Breath (Hơi thở)
-          hue = (t * 30) % 360;
-          intensity = 0.1 + 0.9 * (0.5 + 0.5 * Math.sin(t * 2.4));
+        case 5: // Breath (Hơi thở — tốc độ 1/2 cho khớp phím thật)
+          hue = (t * 15) % 360;
+          intensity = 0.08 + 0.92 * (0.5 + 0.5 * Math.sin(t * 1.2));
           break;
         case 6: // Static (Sáng tĩnh)
+        case 17: // Surmount (Static on NT75 firmware)
           hue = nx * 300;
           intensity = 1;
           break;
-        case 7: // Reaction (Phản hồi phím)
-          intensity = 0.08;
+        case 7: // Reaction (Phản hồi phím — sáng đúng phím đang gõ)
+          intensity = 0.06;
           for (const p of rgbPreviewState.pulses) {
             const age = (nowMs - p.t0) / 1000;
             const d = Math.hypot(vis.x - p.x, vis.row - p.row);
-            if (d < 0.9) {
-              const v = Math.max(0, 1 - age * 1.3);
+            if (d < 0.85) {
+              const v = Math.max(0, 1 - age * 1.15);
               if (v > intensity) { intensity = v; hue = p.hue; }
             }
           }
@@ -612,57 +679,105 @@ function renderRgbPreviewFrame(nowMs) {
           intensity = 0.12 + 0.88 * twinkle;
           break;
         }
-        case 11: // Flowers (Hoa nở)
-          hue = (dist * 34 - t * 140) % 360;
-          intensity = 0.45 + 0.55 * Math.sin(dist * 1.1 - t * 4.2);
-          break;
-        case 12: { // Roll (Cuộn tròn)
-          const angle = Math.atan2(dy, dx) * (180 / Math.PI);
-          hue = (angle - dir * t * 150) % 360;
-          intensity = 0.75 + 0.25 * Math.cos((angle * Math.PI) / 180 - dir * t * 3);
-          break;
-        }
-        case 13: { // Sine Wave (Thanh sóng)
-          const waveRow = 2.5 + Math.sin(vis.x * 0.55 - dir * t * 4.2) * 2.2;
-          const prox = Math.max(0, 1 - Math.abs(vis.row - waveRow) / 1.45);
-          hue = (nx * 300 - dir * t * 110) % 360;
-          intensity = 0.14 + 0.86 * prox;
-          break;
-        }
-        case 14: { // Cartoon (Hoạt hình)
-          const band = Math.floor(nx * 5 + t * 2.2) % 5;
-          hue = band * 72;
-          intensity = 0.85;
+        case 11: { // Random Color Twinkle (Các phím nháy màu ngẫu nhiên)
+          let slot = rgbPreviewState.randomBlink.get(uiIdx);
+          if (!slot || nowMs >= slot.nextMs) {
+            const dur = 350 + Math.random() * 900;
+            slot = {
+              hue: Math.random() * 360,
+              startMs: nowMs,
+              activeUntil: nowMs + dur * 0.72,
+              nextMs: nowMs + dur / Math.max(0.5, speedMul * 0.7),
+            };
+            rgbPreviewState.randomBlink.set(uiIdx, slot);
+          }
+          hue = slot.hue;
+          if (nowMs < slot.activeUntil) {
+            const prog = (nowMs - slot.startMs) / Math.max(1, slot.activeUntil - slot.startMs);
+            intensity = Math.sin(prog * Math.PI);
+          } else {
+            intensity = 0.05;
+          }
           break;
         }
-        case 15: { // Rain (Mưa rơi)
-          const colSeed = ((Math.round(vis.x * 2) * 19) % 17) / 17;
-          const dropY = ((t * 3.8 + colSeed * 6) % 7) - 0.5;
-          const tail = vis.row <= dropY ? Math.max(0, 1 - (dropY - vis.row) / 2.2) : 0;
-          hue = (vis.x * 22 + 180) % 360;
-          intensity = 0.08 + 0.92 * tail;
+        case 12: { // Vertical Row Wave (RGB lượn theo hàng, mặc định từ dưới lên)
+          // dir=1 (default L->R button): bottom-to-top (+row decreases phase); dir=-1: top-to-bottom
+          const rowPhase = dir === 1 ? (5 - vis.row) : vis.row;
+          hue = (rowPhase * 56 - t * 110) % 360;
+          intensity = 0.6 + 0.4 * Math.sin(rowPhase * 1.15 - t * 3.2);
           break;
         }
-        case 16: { // Scan (Quét sáng)
-          const scanX = ((Math.sin(dir * t * 2.4) + 1) / 2) * 16.25;
-          const bar = Math.max(0, 1 - Math.abs(vis.x - scanX) / 2.2);
-          hue = (scanX * 22 + t * 50) % 360;
-          intensity = 0.1 + 0.9 * bar;
+        case 13: { // Center Wave (Tỏa từ giữa bàn phím ra ngoài, màu ngẫu nhiên mỗi đợt)
+          const waveCycle = t * 1.4;
+          const waveIdx = Math.floor(waveCycle);
+          const radius = (waveCycle - waveIdx) * 11.5;
+          const ring = Math.max(0, 1 - Math.abs(dist - radius) / 2.2);
+          hue = seededHue(waveIdx);
+          intensity = 0.1 + 0.9 * ring;
           break;
         }
-        case 17: { // Surmount (Vượt sóng)
-          const edgeDist = Math.abs(nx - 0.5) * 2;
-          hue = (edgeDist * 260 - t * 150) % 360;
-          intensity = 0.35 + 0.65 * Math.sin(edgeDist * 5 - t * 4.5);
+        case 14: { // Cartoon Vortex (4 pha quanh phím I: x≈9.0, row=2)
+          // Total cycle = 9.0s (scaled by speedMul):
+          //   0.0..1.6: 2 sóng từ góc trái trên (0,0) & phải dưới (16,5) hội tụ về phím I (9,2)
+          //   1.6..5.6: xoay 5 vòng bán kính 3 quanh phím I
+          //   5.6..6.6: nháy tắt nhẹ
+          //   6.6..9.0: tỏa ra 2 bên trái & phải
+          const ix = 9.0, iy = 2.0;
+          const cycleLen = 9.0;
+          const cIdx = Math.floor(t / cycleLen);
+          const ct = t % cycleLen;
+          hue = seededHue(cIdx * 7 + Math.floor(ct));
+          const di = Math.hypot(vis.x - ix, (vis.row - iy) * 1.15);
+
+          if (ct < 1.6) {
+            const p = ct / 1.6;
+            const ax = p * ix, ay = p * iy;
+            const bx = 16.0 - p * (16.0 - ix), by = 5.0 - p * (5.0 - iy);
+            const da = Math.hypot(vis.x - ax, (vis.row - ay) * 1.15);
+            const db = Math.hypot(vis.x - bx, (vis.row - by) * 1.15);
+            intensity = Math.max(0.05, 1 - Math.min(da, db) / 2.3);
+          } else if (ct < 5.6) {
+            const spinP = (ct - 1.6) / 4.0; // 0..1 -> 5 full rotations (10*PI)
+            const ang = spinP * 5 * Math.PI * 2;
+            const sx = ix + Math.cos(ang) * 3.0;
+            const sy = iy + Math.sin(ang) * 2.2;
+            const ds = Math.hypot(vis.x - sx, (vis.row - sy) * 1.15);
+            const ringHalo = Math.max(0, 1 - Math.abs(di - 2.8) / 1.4) * 0.35;
+            intensity = Math.max(ringHalo, Math.max(0, 1 - ds / 2.0));
+          } else if (ct < 6.6) {
+            const blink = Math.sin(((ct - 5.6) / 1.0) * Math.PI * 3) > 0 ? 0.55 : 0.04;
+            intensity = di < 3.4 ? blink : 0.03;
+          } else {
+            const spread = ((ct - 6.6) / 2.4) * 10.5;
+            const dSide = Math.abs(Math.abs(vis.x - ix) - spread);
+            intensity = Math.max(0.04, 1 - dSide / 2.2);
+          }
           break;
         }
-        case 18: { // Speed (Tốc độ)
-          const streak = ((t * 14 + vis.row * 3.7) % 18) - 1;
-          const trail = vis.x <= streak ? Math.max(0, 1 - (streak - vis.x) / 3.5) : 0;
-          hue = (vis.row * 60 + t * 180) % 360;
-          intensity = 0.12 + 0.88 * trail;
+        case 15: { // Rain (Các giọt nháy ngẫu nhiên rơi từ hàng trên xuống dưới, màu ngẫu nhiên ở RGB)
+          const colBucket = Math.round(vis.x * 1.2);
+          const colOffset = ((colBucket * 37) % 19) / 19;
+          const dropPhase = t * 2.8 + colOffset * 7;
+          const dropId = Math.floor(dropPhase / 7);
+          const dropY = (dropPhase % 7) - 0.5;
+          const tail = vis.row <= dropY ? Math.max(0, 1 - (dropY - vis.row) / 1.9) : 0;
+          hue = seededHue(colBucket * 13 + dropId);
+          intensity = 0.05 + 0.95 * tail;
           break;
         }
+        case 16: { // Scan (Quét sáng — tốc độ 1/2, màu ngẫu nhiên mỗi lượt ở RGB)
+          const scanPhase = t * 1.2;
+          const sweepIdx = Math.floor(scanPhase / Math.PI);
+          const scanX = ((Math.sin(dir * scanPhase) + 1) / 2) * 16.25;
+          const bar = Math.max(0, 1 - Math.abs(vis.x - scanX) / 2.1);
+          hue = seededHue(sweepIdx);
+          intensity = 0.08 + 0.92 * bar;
+          break;
+        }
+        case 18: // Flowers Blooming (Hiệu ứng tỏa tròn từ tâm, tốc độ 1/2)
+          hue = (dist * 34 - t * 70) % 360;
+          intensity = 0.45 + 0.55 * Math.sin(dist * 1.1 - t * 2.1);
+          break;
         default:
           hue = nx * 300;
           intensity = 1;
@@ -707,8 +822,8 @@ function startRgbPreviewLoop() {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
     if (document.hidden || musicEngine.running) return;
     const mode = Number(state.config.ledModeHw) || 0;
-    // Skip animation loop cost on purely static modes (6=Static, 20=PerKey, 21=Off)
-    if (mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) return;
+    // Skip animation loop cost on purely static modes (6=Static, 17=Surmount Static, 20=PerKey, 21=Off)
+    if (mode === 6 || mode === 17 || mode === 20 || mode === 21 || state.config.brightness === 0) return;
     if (nowMs - rgbPreviewState.lastFrameMs < 33) return; // ~30 FPS smooth & low CPU
     rgbPreviewState.lastFrameMs = nowMs;
     renderRgbPreviewFrame(nowMs);
@@ -2607,6 +2722,11 @@ if (isDesktopRawKeySupported()) {
 }
 
 window.addEventListener("keydown", (e) => {
+  // Mode 7 (Reaction): light up the exact key being typed on the virtual keyboard
+  if (Number(state.config.ledModeHw) === 7 && !e.repeat) {
+    const uiIdx = DOM_CODE_TO_UI[e.code];
+    if (uiIdx !== undefined) triggerRgbReactivePulse(uiIdx);
+  }
   if (macroRecording && state.activeTab === "macros") {
     e.preventDefault();
     e.stopPropagation();

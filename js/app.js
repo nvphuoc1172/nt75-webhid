@@ -627,6 +627,19 @@ function triggerRgbReactivePulse(uiIdx) {
 function renderRgbPreviewFrame(nowMs) {
   if (musicEngine.running || keycapVisuals.size === 0) return;
 
+  // Mute virtual RGB LEDs & case glow in Key Tester so Tested/Pressed/Chatter colors are 100% clear
+  if (state.activeTab === "tester") {
+    for (const vis of keycapVisuals.values()) {
+      vis.led.style.background = "transparent";
+      vis.led.style.opacity = "0";
+      vis.led.style.boxShadow = "none";
+      vis.dish.style.boxShadow = "";
+      vis.el.style.boxShadow = "";
+    }
+    updateTranslucentCaseGlow(0, 0, 0, 0, keycapVisuals.size);
+    return;
+  }
+
   const c = state.config;
   const mode = Number(c.ledModeHw) || 0;
   const brightScale = mode === 21 || c.brightness === 0 ? 0 : Math.max(0.22, (c.brightness || 4) / 4);
@@ -939,7 +952,7 @@ function startRgbPreviewLoop() {
   if (rgbPreviewState.rafId) return;
   const tick = (nowMs) => {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
-    if (document.hidden || musicEngine.running) return;
+    if (document.hidden || musicEngine.running || state.activeTab === "tester") return;
     const mode = Number(state.config.ledModeHw) || 0;
     // Skip animation loop cost on purely static modes (6=Static, 17=Per-Key Custom RGB, 21=Off)
     if (mode === 6 || mode === 17 || mode === 21 || state.config.brightness === 0) return;

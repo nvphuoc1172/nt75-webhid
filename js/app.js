@@ -323,6 +323,7 @@ function applyCaseColor(colorId) {
     if (chosen !== "milky" && chosen !== "transparent") {
       chassis.style.boxShadow = "";
       chassis.style.backgroundImage = "";
+      chassis.style.borderColor = "";
     }
   }
   const pills = $("caseColorPills");
@@ -344,31 +345,38 @@ function updateTranslucentCaseGlow(sumR, sumG, sumB, litCount, totalCount) {
   if (!isMilky && !isTrans) {
     chassis.style.boxShadow = "";
     chassis.style.backgroundImage = "";
+    chassis.style.borderColor = "";
     return;
   }
   if (litCount === 0) {
     chassis.style.boxShadow = "";
     chassis.style.backgroundImage = "";
+    chassis.style.borderColor = "";
     return;
   }
   const avgR = Math.round(sumR / litCount);
   const avgG = Math.round(sumG / litCount);
   const avgB = Math.round(sumB / litCount);
-  const coverage = Math.min(1, litCount / Math.max(1, totalCount * 0.45));
-  const diffAlpha = (isMilky ? 0.34 : 0.24) * coverage;
-  const rimAlpha = (isMilky ? 0.52 : 0.42) * coverage;
-  const haloAlpha = (isMilky ? 0.38 : 0.28) * coverage;
+  const coverage = Math.min(1, litCount / Math.max(1, totalCount * 0.42));
+  const diffAlpha = (isMilky ? 0.52 : 0.26) * coverage;
+  const rimAlpha = (isMilky ? 0.72 : 0.44) * coverage;
+  const haloAlpha = (isMilky ? 0.50 : 0.30) * coverage;
 
   if (isMilky) {
-    chassis.style.backgroundImage = `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(226, 230, 244, 0.42) 65%, rgba(196, 202, 222, 0.34) 100%)`;
+    // Higher milky opacity (less see-through) + strong frosted polycarbonate LED diffusion through the case
+    chassis.style.backgroundImage =
+      `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(${avgR}, ${avgG}, ${avgB}, ${(diffAlpha * 0.48).toFixed(2)}) 58%, rgba(212, 218, 234, 0.64) 100%), ` +
+      `linear-gradient(180deg, rgba(232, 236, 246, 0.72) 0%, rgba(206, 212, 228, 0.66) 100%)`;
+    chassis.style.borderColor = `rgba(${Math.round(avgR * 0.45 + 140)}, ${Math.round(avgG * 0.45 + 140)}, ${Math.round(avgB * 0.45 + 140)}, 0.85)`;
   } else {
     chassis.style.backgroundImage = `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(185, 198, 220, 0.16) 75%, rgba(145, 160, 185, 0.12) 100%)`;
+    chassis.style.borderColor = "";
   }
   chassis.style.boxShadow =
     `0 22px 48px rgba(0, 0, 0, 0.52), ` +
-    `0 0 34px rgba(${avgR}, ${avgG}, ${avgB}, ${haloAlpha.toFixed(2)}), ` +
-    `inset 0 0 38px rgba(${avgR}, ${avgG}, ${avgB}, ${rimAlpha.toFixed(2)}), ` +
-    `inset 0 1px 0 rgba(255, 255, 255, 0.58)`;
+    `0 0 ${isMilky ? 42 : 34}px rgba(${avgR}, ${avgG}, ${avgB}, ${haloAlpha.toFixed(2)}), ` +
+    `inset 0 0 ${isMilky ? 48 : 38}px rgba(${avgR}, ${avgG}, ${avgB}, ${rimAlpha.toFixed(2)}), ` +
+    `inset 0 1px 0 rgba(255, 255, 255, ${isMilky ? 0.72 : 0.58})`;
 }
 
 function renderKeyboard() {

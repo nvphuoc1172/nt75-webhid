@@ -380,7 +380,7 @@ function renderKeyboard() {
   const unit = 54;
   const gap = 4;
   const pad = 16;
-  const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 20;
+  const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 17;
 
   for (const k of NT75_LAYOUT) {
     const el = document.createElement("div");
@@ -456,7 +456,7 @@ function renderKeyboard() {
     let ledCssColor = "transparent";
     if (state.config.ledModeHw === 21 || state.config.brightness === 0) {
       ledCssColor = "transparent";
-    } else if (state.config.ledModeHw === 20) {
+    } else if (state.config.ledModeHw === 17) {
       const c = state.perKeyColors[k.uiIndex] || { r: 0, g: 0, b: 0 };
       ledCssColor = c.r + c.g + c.b > 6 ? `rgb(${c.r}, ${c.g}, ${c.b})` : "transparent";
       if (isPerKeyMode && c.r + c.g + c.b > 20) {
@@ -487,7 +487,7 @@ function renderKeyboard() {
         triggerRgbReactivePulse(k.uiIndex);
       }
       if (state.activeTab === "tester") return;
-      if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+      if (state.activeTab === "backlight" && state.config.ledModeHw === 17) {
         state.perKeyColors[k.uiIndex] = {
           r: state.config.red,
           g: state.config.green,
@@ -626,7 +626,7 @@ function renderRgbPreviewFrame(nowMs) {
   const dir = c.direction === 1 ? -1 : 1;
   const t = (nowMs / 1000) * speedMul;
   const useMulti = Boolean(c.multiColor) || mode === 4 || mode === 18;
-  const isPerKeyPainter = state.activeTab === "backlight" && mode === 20;
+  const isPerKeyPainter = state.activeTab === "backlight" && mode === 17;
 
   // Periodic gentle demo pulse for modes 8 (Ripples) & 9 (Traverse);
   // Mode 7 (Reaction) reacts directly to real typing on the keyboard!
@@ -674,7 +674,7 @@ function renderRgbPreviewFrame(nowMs) {
 
     if (brightScale === 0) {
       intensity = 0;
-    } else if (mode === 20) {
+    } else if (mode === 17) {
       const pc = state.perKeyColors[uiIdx] || { r: 0, g: 0, b: 0 };
       r = pc.r; g = pc.g; b = pc.b;
       intensity = (r + g + b) > 6 ? brightScale : 0;
@@ -720,7 +720,6 @@ function renderRgbPreviewFrame(nowMs) {
           intensity = 0.08 + 0.92 * (0.5 + 0.5 * Math.sin(t * 1.2));
           break;
         case 6: // Static (Sáng tĩnh)
-        case 17: // Surmount (Static on NT75 firmware)
           hue = nx * 300;
           intensity = 1;
           break;
@@ -934,8 +933,8 @@ function startRgbPreviewLoop() {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
     if (document.hidden || musicEngine.running) return;
     const mode = Number(state.config.ledModeHw) || 0;
-    // Skip animation loop cost on purely static modes (6=Static, 17=Surmount Static, 20=PerKey, 21=Off)
-    if (mode === 6 || mode === 17 || mode === 20 || mode === 21 || state.config.brightness === 0) return;
+    // Skip animation loop cost on purely static modes (6=Static, 17=Per-Key Custom RGB, 21=Off)
+    if (mode === 6 || mode === 17 || mode === 21 || state.config.brightness === 0) return;
     if (nowMs - rgbPreviewState.lastFrameMs < 33) return; // ~30 FPS smooth & low CPU
     rgbPreviewState.lastFrameMs = nowMs;
     renderRgbPreviewFrame(nowMs);
@@ -1465,8 +1464,8 @@ function setRgbFromHex(hex) {
 function syncConfigControls() {
   const c = state.config;
   const modeMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
-  const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
-  const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20);
+  const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 17 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
+  const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 17);
   const lockSpeed = Boolean(modeMeta && modeMeta.supportsSpeed === false);
   const lockDir = Boolean(modeMeta && modeMeta.supportsDir === false);
 
@@ -1984,7 +1983,7 @@ function switchLightSubTab(sub) {
   $("light-pane-perkey").style.display = sub === "perkey" ? "flex" : "none";
   $("light-pane-music").style.display = sub === "music" ? "flex" : "none";
   if (sub === "perkey") {
-    state.config.ledModeHw = 20;
+    state.config.ledModeHw = 17;
     syncConfigControls();
   }
   if (!musicEngine.running) renderKeyboard();
@@ -2237,6 +2236,9 @@ function wireEvents() {
     syncConfigControls();
     if (val === 29) {
       switchLightSubTab("music");
+    } else if (val === 17) {
+      if (musicEngine.running) stopMusicMode(false);
+      switchLightSubTab("perkey");
     } else {
       if (musicEngine.running) stopMusicMode(false);
       renderKeyboard();
@@ -2275,7 +2277,7 @@ function wireEvents() {
   }
   $("customGroupSelect").addEventListener("change", (e) => { state.config.customGroup = Number(e.target.value); });
   $("btnFillAllRgb").addEventListener("click", () => {
-    state.config.ledModeHw = 20;
+    state.config.ledModeHw = 17;
     for (let i = 0; i < TOTAL_UI_SLOTS; i++) {
       state.perKeyColors[i] = { r: state.config.red, g: state.config.green, b: state.config.blue };
     }
@@ -2283,7 +2285,7 @@ function wireEvents() {
     renderKeyboard();
   });
   $("btnClearAllRgb").addEventListener("click", () => {
-    state.config.ledModeHw = 20;
+    state.config.ledModeHw = 17;
     for (let i = 0; i < TOTAL_UI_SLOTS; i++) state.perKeyColors[i] = { r: 0, g: 0, b: 0 };
     syncConfigControls();
     renderKeyboard();
@@ -2302,7 +2304,7 @@ function wireEvents() {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     try {
-      state.config.ledModeHw = 20;
+      state.config.ledModeHw = 17;
       syncConfigControls();
       await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
       await dev.writeConfig(state.config);
@@ -2405,7 +2407,7 @@ function wireEvents() {
       if (state.macros.some((m) => m.events.length > 0)) {
         await dev.writeMacros(state.macros);
       }
-      if (state.config.ledModeHw === 20) {
+      if (state.config.ledModeHw === 17) {
         await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
       }
       await dev.writeConfig(state.config);

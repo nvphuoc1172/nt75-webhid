@@ -1903,21 +1903,33 @@ function wireEvents() {
   });
 }
 
-// Live TG0 / TG1 / TG2 (F16 / F17 / F18) hardware Layer switcher (~13ms via 1-byte CMD 0x06)
+// Live TG0 / TG1 / TG2 (F16 / F17 / F18) hardware Layer switcher via 1-byte CMD 0x06
 const TG_CODE_TO_LAYER = { F16: 0, F17: 1, F18: 2 };
 let activeHwLayer = 0;
+let tgSwitchBusy = false;
+let lastTgSwitchMs = 0;
 
 async function handleTgLayerSwitch(targetLayer) {
+  // Strict debounce + in-flight lock prevents duplicate triggers (globalShortcut + DOM keydown
+  // or Linux X11 key-repeat) from hammering 8051 Flash 0xA040 and triggering a watchdog reset!
+  const now = performance.now();
+  if (tgSwitchBusy || now - lastTgSwitchMs < 280) return;
+  lastTgSwitchMs = now;
+  tgSwitchBusy = true;
+
   const nextLayer = targetLayer === 0 ? 0 : activeHwLayer === targetLayer ? 0 : targetLayer;
   activeHwLayer = nextLayer;
   setActiveLayer(nextLayer);
-  if (dev.connected) {
-    dev.log("SYS", `TG${targetLayer} → Layer ${nextLayer}`);
-    try {
+  try {
+    if (dev.connected) {
+      dev.log("SYS", `TG${targetLayer} → Layer ${nextLayer}`);
       await dev.setActiveHardwareLayer(nextLayer, false);
-    } catch (err) {
-      dev.log("SYS", `TG switch error: ${err.message}`);
     }
+  } catch (err) {
+    dev.log("SYS", `TG switch error: ${err.message}`);
+  } finally {
+    lastTgSwitchMs = performance.now();
+    tgSwitchBusy = false;
   }
 }
 

@@ -91,6 +91,8 @@ function setupWebHidPermissions() {
   });
 }
 
+let lastGlobalTgMs = 0;
+
 function registerGlobalTgShortcuts() {
   const pairs = [
     ["F16", 0],
@@ -100,6 +102,10 @@ function registerGlobalTgShortcuts() {
   for (const [accel, layerIdx] of pairs) {
     try {
       globalShortcut.register(accel, () => {
+        // Guard against Linux X11/XWayland XGrabKey auto-repeat flooding CMD 0x06 Flash writes
+        const now = Date.now();
+        if (now - lastGlobalTgMs < 280) return;
+        lastGlobalTgMs = now;
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send("nt75-global-tg", layerIdx);
         }

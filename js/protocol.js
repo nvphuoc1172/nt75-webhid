@@ -588,11 +588,13 @@ export class NT75Device {
     }
 
     return this._withCmdLock(async () => {
-      await this._sendAndRecv(buildPacket(CMD.BEGIN), CMD.BEGIN, 400, true);
+      await this.beginSession();
       try {
-        await this._sendAndRecv(buildPacket(CMD.WRITE_CONFIG, 1, 0, new Uint8Array([lIdx])), CMD.WRITE_CONFIG, 400, true);
+        await this._sendAndRecv(buildPacket(CMD.WRITE_CONFIG, 1, 0, new Uint8Array([lIdx])), CMD.WRITE_CONFIG, 500, true);
       } finally {
-        await this._sendAndRecv(buildPacket(CMD.END), CMD.END, 400, true);
+        // Must use full endSession() (15ms pre-END + 85ms post-END Flash commit cooldown)
+        // so VS11K09A 8051 MCU finishes programming 0xA040 without LED flicker or watchdog reset!
+        await this.endSession();
       }
     });
   }

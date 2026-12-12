@@ -171,6 +171,9 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  try {
+    session.defaultSession.clearCache().catch(() => {});
+  } catch (_) {}
 });
 
 app.on("will-quit", () => {

@@ -1038,6 +1038,91 @@ input[type="checkbox"] {
   color: #fecaca;
 }
 
+/* Macro sub-tabs & Flash memory usage bar */
+.macro-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.macro-subpane {
+  min-height: 36px;
+}
+
+.macro-mem-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.macro-mem-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.macro-mem-fill {
+  height: 100%;
+  background: var(--via-ok);
+  border-radius: 999px;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.btn-recording {
+  background: #dc2626 !important;
+  border-color: #ef4444 !important;
+  color: #fff !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.3);
+}
+
+/* Key Tester & Switch Chatter states */
+.tester-stat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.keycap.test-tested .keycap-dish {
+  background: linear-gradient(180deg, #1b3d2f 0%, #132c22 100%);
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.7);
+}
+
+.keycap.test-pressed .keycap-dish {
+  background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+  box-shadow: 0 0 12px rgba(14, 165, 233, 0.65), inset 0 0 0 1px #7dd3fc;
+  transform: translateY(2px);
+}
+
+.keycap.test-chatter {
+  box-shadow: 0 0 0 2px #ef4444, 0 0 12px rgba(239, 68, 68, 0.55);
+}
+
+.keycap.test-chatter .keycap-dish {
+  background: linear-gradient(180deg, #5c1922 0%, #3d1016 100%);
+  box-shadow: inset 0 0 0 1px #f87171;
+}
+
+.tester-chip-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.tester-chip-chatter {
+  border-color: #ef4444 !important;
+  background: rgba(239, 68, 68, 0.22) !important;
+  color: #fecaca !important;
+  font-weight: 700;
+}
+
 @media (max-width: 820px) {
   .via-panel.active {
     grid-template-columns: 1fr;

@@ -45,6 +45,7 @@ export const CMD = {
   WRITE_CUSTOM_RGB: 0x0b,
   STREAM_LIVE_RGB: 0x12,
   EXIT_LIVE_RGB: 0x13,
+  READ_MACRO: 0x14,
   WRITE_MACRO: 0x15,
   READ_LED_TABLE: 0x1b,
   ENABLE_LIVE_RGB: 0x1c,
@@ -505,8 +506,17 @@ export class NT75Device {
       };
     }
     const offset = profileIndex * 0x19;
-    const raw = await this.readChunked(CMD.READ_CONFIG, 0x1b, offset);
-    return deserializeConfigBlock(raw);
+    return this._withCmdLock(async () => {
+      await this.beginSession();
+      try {
+        const raw = await this.readChunked(CMD.READ_CONFIG, 0x1b, offset);
+        this.log("RX", `Config[0x00..0x0F]`, Array.from(raw.slice(0, 16)));
+        this.log("RX", `Config[0x10..0x1A]`, Array.from(raw.slice(16, 27)));
+        return deserializeConfigBlock(raw);
+      } finally {
+        await this.endSession();
+      }
+    });
   }
 
   async writeConfig(cfg) {
@@ -520,6 +530,36 @@ export class NT75Device {
         await this.endSession();
       }
       this.log("SYS", `Applied lighting & system config (profile ${cfg.profileIndex + 1}, ledMode=${cfg.ledModeHw})`);
+    });
+  }
+
+  /**
+   * Write each hardware system flag in its own clean BEGIN -> CMD 0x06 (1B @ addr) -> END
+   * session (matching how the official OEM app toggles each checkbox individually).
+   */
+  async writeSystemFlags(cfg) {
+    const flags = [
+      [19, cfg.winLock ? 1 : 0],
+      [20, cfg.wasdSwap ? 1 : 0],
+      [21, cfg.key6Mode ? 1 : 0],
+      [22, (cfg.pollingRate || 0) & 0xff],
+    ];
+
+    return this._withCmdLock(async () => {
+      for (const [addr, val] of flags) {
+        await this.beginSession();
+        try {
+          const pkt = buildPacket(CMD.WRITE_CONFIG, 1, addr, new Uint8Array([val]));
+          await this._sendAndRecv(pkt, CMD.WRITE_CONFIG);
+        } finally {
+          await this.endSession();
+        }
+      }
+
+      this.log(
+        "SYS",
+        `Applied system flags (WinLock=${flags[0][1]}, WASD=${flags[1][1]}, 6KRO=${flags[2][1]}, Poll=${flags[3][1]})`
+      );
     });
   }
 
@@ -638,10 +678,12 @@ export class NT75Device {
 
   /**
    * Write onboard hardware macros (CMD 0x15) directly to NT75 flash.
-   * Matches 0x48f420..0x490090 & 0x446a20 in original binary:
+   * Verified from live CMD 0x14 dump of official NT75 OEM software:
    *   Header (16B): [0xAA, 0x55, totalLenLo, totalLenHi, macroCountLo, macroCountHi, 0..0]
    *   Offset table: macroCount * uint16 LE
-   *   Per macro:    uint16 LE eventCount + eventCount * 4B [delayLo, delayHi, (isUp<<7)|type, hidCode]
+   *   Per macro:    4B header [eventCountLo, eventCountHi, 0x00, 0x00]
+   *                 + eventCount * 4B [delayLo, delayHi, (isDown<<7)|0x0A, hidCode]
+   *                 (0x8A = Key Down, 0x0A = Key Up; last event delay = 0)
    */
   async writeMacros(macros) {
     const validMacros = (macros || []).slice(0, 8);
@@ -649,7 +691,7 @@ export class NT75Device {
     const headerSize = 16 + count * 2;
     let totalLen = headerSize;
     for (const m of validMacros) {
-      totalLen += 2 + (m.events ? m.events.length : 0) * 4;
+      totalLen += 4 + (m.events ? m.events.length : 0) * 4;
     }
 
     const raw = new Uint8Array(totalLen);
@@ -669,13 +711,19 @@ export class NT75Device {
       const evs = validMacros[i].events || [];
       raw[cursor] = evs.length & 0xff;
       raw[cursor + 1] = (evs.length >>> 8) & 0xff;
-      cursor += 2;
+      raw[cursor + 2] = 0x00;
+      raw[cursor + 3] = 0x00;
+      cursor += 4;
 
-      for (const ev of evs) {
-        const delay = Math.max(1, Math.min(65535, ev.delay || 20));
+      for (let j = 0; j < evs.length; j++) {
+        const ev = evs[j];
+        const isLast = j === evs.length - 1;
+        const delay = isLast ? 0 : Math.max(1, Math.min(65535, ev.delay || 20));
+        const evType = ev.type && ev.type !== 0 ? ev.type & 0x7f : 0x0a; // 0x0A = keyboard key
+        const isDown = !ev.isUp;
         raw[cursor] = delay & 0xff;
         raw[cursor + 1] = (delay >>> 8) & 0xff;
-        raw[cursor + 2] = ((ev.isUp ? 1 : 0) << 7) | (ev.type || 0);
+        raw[cursor + 2] = ((isDown ? 1 : 0) << 7) | evType;
         raw[cursor + 3] = ev.code & 0xff;
         cursor += 4;
       }
@@ -690,6 +738,68 @@ export class NT75Device {
         await this.endSession();
       }
       this.log("SYS", `Flashed onboard macros (${raw.length}B) successfully!`);
+    });
+  }
+
+  /**
+   * Read & parse saved onboard hardware macros from NT75 Flash (CMD 0x14).
+   * Returns array of up to 8 macro objects: [{ name, events: [{ code, isUp, type, delay }] }, ...]
+   */
+  async readMacros() {
+    if (this.demoMode) return null;
+    return this._withCmdLock(async () => {
+      await this.beginSession();
+      try {
+        const hdr = await this.readChunked(CMD.READ_MACRO, 16, 0);
+        if (hdr[0] !== 0xaa || hdr[1] !== 0x55) return null;
+        const totalLen = hdr[2] | (hdr[3] << 8);
+        const count = Math.min(8, hdr[4] | (hdr[5] << 8));
+        if (count === 0 || totalLen < 16 || totalLen > 4096) return null;
+
+        const raw = await this.readChunked(CMD.READ_MACRO, totalLen, 0);
+        const parsed = [];
+        for (let i = 0; i < count; i++) {
+          const off = raw[16 + i * 2] | (raw[16 + i * 2 + 1] << 8);
+          const events = [];
+          if (off >= 16 + count * 2 && off + 4 <= raw.length) {
+            const evCount = raw[off] | (raw[off + 1] << 8);
+            let cur = off + 4;
+            for (let j = 0; j < evCount && cur + 4 <= raw.length; j++) {
+              const delay = raw[cur] | (raw[cur + 1] << 8);
+              const flag = raw[cur + 2];
+              const code = raw[cur + 3];
+              const isDown = (flag & 0x80) !== 0;
+              const type = flag & 0x7f;
+              events.push({ code, isUp: !isDown, type, delay: delay || 25 });
+              cur += 4;
+            }
+          }
+          parsed.push({ name: `Macro ${i + 1}`, events });
+        }
+        this.log("RX", `Loaded ${parsed.length} onboard macro(s) (${totalLen}B via CMD 0x14)`);
+        return parsed;
+      } finally {
+        await this.endSession();
+      }
+    });
+  }
+
+  /**
+   * Diagnostic: Read raw Macro Flash memory (CMD 0x14) to inspect what the MCU actually stored.
+   */
+  async readMacrosRaw(len = 112) {
+    return this._withCmdLock(async () => {
+      await this.beginSession();
+      try {
+        const raw = await this.readChunked(CMD.READ_MACRO, len, 0);
+        for (let off = 0; off < raw.length; off += 16) {
+          const slice = Array.from(raw.slice(off, off + 16));
+          this.log("RX", `Macro[0x${off.toString(16).padStart(2, "0")}]`, slice);
+        }
+        return raw;
+      } finally {
+        await this.endSession();
+      }
     });
   }
 

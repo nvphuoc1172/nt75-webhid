@@ -1,6 +1,6 @@
 {
   "name": "nt75-webhid",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Offline WebHID configurator for Epomaker / Next Time 75 (EVision VS11K09A)",
   "private": true,
   "type": "module",

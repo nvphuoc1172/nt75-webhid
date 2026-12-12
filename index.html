@@ -21,6 +21,7 @@
       <button class="via-nav-btn active" data-tab="keymap">⌨️ <span data-i18n="navKeymap">Keymap</span></button>
       <button class="via-nav-btn" data-tab="macros">⚡ <span data-i18n="navMacros">Macro</span></button>
       <button class="via-nav-btn" data-tab="backlight">💡 <span data-i18n="navBacklight">Đèn nền</span></button>
+      <button class="via-nav-btn" data-tab="tester">🧪 <span data-i18n="navTester">Test phím</span></button>
       <button class="via-nav-btn" data-tab="system">⚙️ <span data-i18n="navSystem">Hệ thống</span></button>
     </nav>
 
@@ -141,7 +142,19 @@
 
         <div id="cat-media" class="cat-pane keycode-tiles" style="display:none"></div>
         <div id="cat-office" class="cat-pane keycode-tiles" style="display:none"></div>
-        <div id="cat-macros" class="cat-pane keycode-tiles" style="display:none"></div>
+        <div id="cat-macros" class="cat-pane" style="display:none; flex-direction:column; gap:12px;">
+          <div class="mod-toolbar">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <label class="muted" style="font-weight:600;" for="macroModeSelect">Chế độ Macro:</label>
+              <select id="macroModeSelect" style="min-width:260px;"></select>
+            </div>
+            <div id="macroRepeatWrap" style="display:none; align-items:center; gap:6px;">
+              <label class="muted" style="font-weight:600;" for="macroRepeatCount">Số lần lặp:</label>
+              <input id="macroRepeatCount" type="number" min="1" max="255" value="2" style="width:72px; text-align:center;" />
+            </div>
+          </div>
+          <div id="macroKeyTiles" class="keycode-tiles"></div>
+        </div>
         <div id="cat-mouse" class="cat-pane keycode-tiles" style="display:none"></div>
         <div id="cat-system" class="cat-pane keycode-tiles" style="display:none"></div>
         <div id="cat-special" class="cat-pane keycode-tiles" style="display:none"></div>
@@ -167,24 +180,56 @@
         </div>
 
         <div class="card">
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <div id="macroSubTabs" class="macro-subtabs">
+            <button class="chip active" data-msub="text" data-i18n="macroTabText">📝 Nhập văn bản</button>
+            <button class="chip" data-msub="record" data-i18n="macroTabRecord">🔴 Record Macro</button>
+            <button class="chip" data-msub="capture" data-i18n="macroTabCapture">⌨️ Nhấn phím thêm bước</button>
+            <button class="chip" data-msub="memory" data-i18n="macroTabMemory">💾 Bộ nhớ Macro</button>
+          </div>
+
+          <!-- Sub-tab 1: Text to Macro -->
+          <div id="macro-sub-text" class="macro-subpane" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <label class="muted" style="font-weight:600;" data-i18n="macroTextLabel">Nhập nhanh chuỗi văn bản:</label>
-            <input id="macroTextInput" type="text" style="flex:1; min-width:200px;" />
-            <button id="btnMacroGenText" class="btn btn-sm" data-i18n="macroGenerateBtn">Tạo chuỗi phím từ văn bản</button>
+            <input id="macroTextInput" type="text" style="flex:1; min-width:180px;" />
+            <label class="muted" style="font-weight:600;" data-i18n="macroDelayLabel">Độ trễ (ms):</label>
+            <input id="macroDelayInput" type="number" min="1" max="5000" value="25" style="width:74px; text-align:center;" />
+            <button id="btnMacroGenText" class="btn btn-sm btn-primary" data-i18n="macroGenerateBtn">Tạo chuỗi phím từ văn bản</button>
           </div>
+
+          <!-- Sub-tab 2: Real-Time Record Macro (always records real timing) -->
+          <div id="macro-sub-record" class="macro-subpane" style="display:none; gap:10px; flex-wrap:wrap; align-items:center;">
+            <button id="btnMacroRecord" class="btn btn-sm btn-teal" data-i18n="macroRecordStart">🔴 Bắt đầu ghi (Record)</button>
+            <span id="macroRecordStatus" class="muted" style="font-size:12px;" data-i18n="macroRecordHint">Bấm bắt đầu rồi gõ trực tiếp — tự động ghi cả phím nhấn/nhả và độ trễ thật (ms).</span>
+          </div>
+
+          <!-- Sub-tab 3: Single Key Capture -->
+          <div id="macro-sub-capture" class="macro-subpane" style="display:none; gap:8px; flex-wrap:wrap; align-items:center;">
+            <label class="muted" style="font-weight:600;" data-i18n="macroAddKeyLabel">Nhấn phím để thêm bước:</label>
+            <input id="macroKeyCapture" type="text" readonly style="width:210px; cursor:pointer;" />
+            <label class="muted" style="font-weight:600;" data-i18n="macroDelayLabel">Độ trễ (ms):</label>
+            <input id="macroDelayCapture" type="number" min="1" max="5000" value="25" style="width:74px; text-align:center;" />
+          </div>
+
+          <!-- Sub-tab 4: Macro Flash Memory -->
+          <div id="macro-sub-memory" class="macro-subpane" style="display:none; flex-direction:column; gap:8px;">
+            <div class="macro-mem-box">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
+                <span class="muted" data-i18n="macroMemLabel">Bộ nhớ Macro (Flash CMD 0x15):</span>
+                <strong id="macroMemText" style="color:var(--via-ok);">64 / 4096 B (1.6%)</strong>
+              </div>
+              <div class="macro-mem-track">
+                <div id="macroMemBar" class="macro-mem-fill" style="width:2%;"></div>
+              </div>
+            </div>
+            <div id="macroMemBreakdown" class="chip-grid"></div>
+          </div>
+
+          <!-- Shared Step Display & Action Bar -->
+          <div id="macroStepList" class="chip-grid" style="min-height:52px; padding:8px; background:var(--bg-input); border-radius:6px; border:1px solid var(--border);"></div>
 
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <label class="muted" style="font-weight:600;" data-i18n="macroAddKeyLabel">Hoặc nhấn phím để thêm bước:</label>
-            <input id="macroKeyCapture" type="text" readonly style="width:200px; cursor:pointer;" />
-            <label class="muted" style="font-weight:600;" data-i18n="macroDelayLabel">Độ trễ (ms):</label>
-            <input id="macroDelayInput" type="number" min="1" max="5000" value="25" style="width:80px; text-align:center;" />
-            <button id="btnMacroClear" class="btn btn-sm btn-danger" style="margin-left:auto;" data-i18n="macroClearBtn">Xóa các bước</button>
-          </div>
-
-          <div id="macroStepList" class="chip-grid" style="min-height:48px; padding:8px; background:var(--bg-input); border-radius:6px; border:1px solid var(--border);"></div>
-
-          <div>
             <button id="btnFlashMacros" class="btn btn-primary" data-i18n="macroFlashBtn">Lưu Macro xuống bàn phím (CMD 0x15)</button>
+            <button id="btnMacroClear" class="btn btn-sm btn-danger" style="margin-left:auto;" data-i18n="macroClearBtn">Xóa các bước</button>
           </div>
         </div>
       </div>
@@ -335,6 +380,64 @@
       </div>
     </div>
 
+    <!-- ========== TAB 4: KEY TESTER & CHATTER DETECTOR ========== -->
+    <div id="panel-tester" class="via-panel">
+      <aside class="via-sidebar">
+        <div class="sidebar-card" style="gap:8px;">
+          <strong style="font-size:13px;" data-i18n="testerStatsTitle">Thống kê kiểm tra</strong>
+          <div class="tester-stat-row"><span class="muted" data-i18n="testerTestedLabel">Phím đã nhận:</span><strong id="testerTestedCount" style="color:var(--via-ok)">0 / 81</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="testerTotalPressesLabel">Tổng lượt nhấn:</span><strong id="testerTotalPresses">0</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="testerChatterKeysLabel">Phím bị Double-Click:</span><strong id="testerChatterCount" style="color:var(--via-ok)">0</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="testerMinGapLabel">Khoảng ngắn nhất:</span><strong id="testerMinGap">—</strong></div>
+        </div>
+
+        <div class="sidebar-card" style="gap:8px;">
+          <label class="muted" style="font-size:12px;">
+            <span data-i18n="testerThresholdLabel">Ngưỡng Double-Click:</span>
+            <strong id="testerThresholdVal" style="color:var(--via-accent)">80 ms</strong>
+          </label>
+          <input id="testerThreshold" type="range" min="30" max="150" step="5" value="80" />
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+            <input id="testerLockKeys" type="checkbox" checked />
+            <span data-i18n="testerLockKeysLabel">Chặn phím trình duyệt (Tab/F1–F12)</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+            <input id="testerSoundEnabled" type="checkbox" checked />
+            <span data-i18n="testerSoundLabel">🔊 Phát âm thanh khi nhấn phím</span>
+          </label>
+          <button id="btnTesterReset" class="btn btn-sm btn-danger" data-i18n="testerResetBtn">Đặt lại kết quả test</button>
+        </div>
+      </aside>
+
+      <div class="via-main">
+        <div>
+          <h2 style="font-size:16px;" data-i18n="testerTitle">Key Tester & Phát hiện Double-Click (Switch Chatter)</h2>
+          <p class="muted" data-i18n="testerSubtitle">Nhấn lần lượt các phím trên bàn phím thật để kiểm tra độ nhạy và phát hiện switch bị nhảy đúp (double-click).</p>
+        </div>
+
+        <div id="testerChatterBox" class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <h3 data-i18n="testerChatterTitle">Phát hiện Double-Click (Chatter)</h3>
+            <span id="testerStatusBadge" class="status-pill connected">
+              <span class="status-dot"></span>
+              <span id="testerStatusText" data-i18n="testerStatusClean">Chưa phát hiện phím lỗi</span>
+            </span>
+          </div>
+          <div id="testerChatterList" class="chip-grid" style="min-height:28px;">
+            <span class="muted" style="font-size:12px;" data-i18n="testerChatterEmpty">Gõ đều tay các phím — nếu switch nhả ra rồi tự kích lại nhanh hơn ngưỡng (mặc định 80 ms), phím đó sẽ hiện đỏ tại đây và trên bàn phím ảo.</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 data-i18n="testerLogTitle">Lịch sử phím vừa nhấn (thời gian thực)</h3>
+            <span class="muted" style="font-size:11.5px;" data-i18n="testerLegend">🟢 Đã nhận • 🔵 Đang giữ • 🔴 Double-Click</span>
+          </div>
+          <div id="testerHistory" class="chip-grid" style="min-height:48px; padding:8px; background:var(--bg-input); border-radius:6px; border:1px solid var(--border); max-height:160px; overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+
     <!-- ========== TAB 5: SYSTEM & DIAGNOSTICS ========== -->
     <div id="panel-system" class="via-panel">
       <aside class="via-sidebar" id="sysSubTabs">
@@ -345,6 +448,9 @@
 
       <div class="via-main">
         <div id="sys-pane-hw" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="alert alert-warn" style="font-size:12px;" data-i18n="sysHwExperimentalNote">
+            ⚠️ Thử nghiệm: Trên một số bản firmware NT75, các mục này có thể hoạt động chưa ổn định qua WebHID. Khuyến nghị dùng tổ hợp cứng trực tiếp trên phím (Fn + Win để khóa Windows, Fn + W để đảo WASD).
+          </div>
           <div class="setting-row">
             <div>
               <label data-i18n="sysWinLock">Khóa phím Windows (WinLock)</label>
@@ -397,9 +503,12 @@
 
         <div id="sys-pane-diag" style="display:none; flex-direction:column; gap:14px;">
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
               <h3 data-i18n="hidLogTitle">Nhật ký gói tin USB HID (Minh bạch 100%)</h3>
-              <button id="btnClearLog" class="btn btn-sm" data-i18n="hidLogClear">Xóa nhật ký</button>
+              <div style="display:flex; gap:6px;">
+                <button id="btnReadMacroFlash" class="btn btn-sm">Đọc Macro Flash (0x14)</button>
+                <button id="btnClearLog" class="btn btn-sm" data-i18n="hidLogClear">Xóa nhật ký</button>
+              </div>
             </div>
             <div id="hidLog" class="hid-log"></div>
           </div>

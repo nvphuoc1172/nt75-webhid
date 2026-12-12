@@ -13,6 +13,7 @@ import {
   MOUSE_KEYS,
   SYSTEM_KEYS,
   SPECIAL_KEYS,
+  MACRO_MODES,
   MACRO_KEYS,
   LIGHT_MODES,
   COLOR_PRESETS,
@@ -382,9 +383,16 @@ function renderKeyboard() {
     }
     dish.appendChild(led);
     el.appendChild(dish);
-    keycapVisuals.set(k.uiIndex, { dish, led });
+    keycapVisuals.set(k.uiIndex, { el, dish, led });
+
+    if (state.activeTab === "tester") {
+      if (testerState.tested.has(k.uiIndex)) el.classList.add("test-tested");
+      if (testerState.chatterUi.has(k.uiIndex)) el.classList.add("test-chatter");
+      if (testerState.pressedUi.has(k.uiIndex)) el.classList.add("test-pressed");
+    }
 
     el.addEventListener("click", () => {
+      if (state.activeTab === "tester") return;
       if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         state.perKeyColors[k.uiIndex] = {
           r: state.config.red,
@@ -465,11 +473,43 @@ function renderStandardKeyTiles() {
   }
 }
 
+function renderMacroKeyTiles() {
+  const sel = $("macroModeSelect");
+  const curMode = sel.value || "regular";
+  sel.innerHTML = "";
+  for (const m of MACRO_MODES) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m[state.lang] || m.en;
+    sel.appendChild(opt);
+  }
+  sel.value = curMode;
+  const activeModeObj = MACRO_MODES.find((m) => m.id === sel.value) || MACRO_MODES[0];
+  $("macroRepeatWrap").style.display = activeModeObj.needsCount ? "flex" : "none";
+
+  const box = $("macroKeyTiles");
+  box.innerHTML = "";
+  for (const item of MACRO_KEYS) {
+    const evCount = state.macros[item.index]?.events?.length || 0;
+    const tile = document.createElement("button");
+    tile.className = "kc-tile wide";
+    const sub = evCount > 0 ? `${evCount} ${state.lang === "vi" ? "bước" : "steps"}` : (item[state.lang] || item.en);
+    tile.innerHTML = `<span>${item.short}</span><small>${sub}</small>`;
+    tile.addEventListener("click", () => {
+      const modeObj = MACRO_MODES.find((m) => m.id === $("macroModeSelect").value) || MACRO_MODES[0];
+      const param = modeObj.needsCount
+        ? Math.max(1, Math.min(255, parseInt($("macroRepeatCount").value, 10) || 2))
+        : (modeObj.param ?? 1);
+      assignSelectedKey([modeObj.opcode, item.index, param]);
+    });
+    box.appendChild(tile);
+  }
+}
+
 function renderQuickCategories() {
   const mapping = [
     ["cat-media", MEDIA_KEYS],
     ["cat-office", OFFICE_KEYS],
-    ["cat-macros", MACRO_KEYS],
     ["cat-mouse", MOUSE_KEYS],
     ["cat-system", SYSTEM_KEYS],
     ["cat-special", SPECIAL_KEYS],
@@ -488,6 +528,7 @@ function renderQuickCategories() {
       el.appendChild(tile);
     }
   }
+  renderMacroKeyTiles();
 }
 
 function renderSelectedKeyPanel() {
@@ -520,7 +561,12 @@ function renderSelectedKeyPanel() {
   renderModifierChips();
 }
 
-function assignSelectedKey(bytes, markTrns = false) {
+// Visual reading order (left-to-right, top-to-bottom) for auto-advancing key selection like VIA
+const ORDERED_UI_SLOTS = [...NT75_LAYOUT]
+  .sort((a, b) => a.row - b.row || a.x - b.x)
+  .map((k) => k.uiIndex);
+
+function assignSelectedKey(bytes, markTrns = false, autoAdvance = true) {
   const uiIdx = state.selectedUiIndex;
   if (uiIdx === null || uiIdx === undefined) return;
   if (state.activeLayer === 0) {
@@ -534,6 +580,13 @@ function assignSelectedKey(bytes, markTrns = false) {
     const hw = dev.uiToHw.get(uiIdx);
     if (hw !== undefined && hw < dev.currentHwKeymap.length) {
       dev.currentHwKeymap[hw] = [...bytes];
+    }
+  }
+
+  if (autoAdvance) {
+    const pos = ORDERED_UI_SLOTS.indexOf(uiIdx);
+    if (pos >= 0 && pos < ORDERED_UI_SLOTS.length - 1) {
+      state.selectedUiIndex = ORDERED_UI_SLOTS[pos + 1];
     }
   }
 
@@ -571,7 +624,137 @@ function getMacroDelay() {
   return Number.isFinite(v) ? Math.max(1, Math.min(5000, v)) : 25;
 }
 
+const MACRO_FLASH_MAX_BYTES = 4096;
+
+function updateMacroMemoryUI() {
+  const count = Math.min(8, state.macros.length);
+  const headerBytes = 16 + count * 2;
+  let totalBytes = headerBytes;
+  const breakdown = $("macroMemBreakdown");
+  if (breakdown) breakdown.innerHTML = "";
+  for (let i = 0; i < count; i++) {
+    const evs = state.macros[i].events?.length || 0;
+    const slotBytes = 4 + evs * 4;
+    totalBytes += slotBytes;
+    if (breakdown) {
+      const chip = document.createElement("span");
+      chip.className = `chip${i === state.selectedMacroIdx ? " active" : ""}`;
+      chip.textContent = `M${i + 1}: ${evs} ${state.lang === "vi" ? "bước" : "steps"} (${slotBytes} B)`;
+      breakdown.appendChild(chip);
+    }
+  }
+  const activeEvs = state.macros[state.selectedMacroIdx]?.events?.length || 0;
+  const activeBytes = 4 + activeEvs * 4;
+  const pct = Math.min(100, (totalBytes / MACRO_FLASH_MAX_BYTES) * 100);
+
+  const txtEl = $("macroMemText");
+  const barEl = $("macroMemBar");
+  if (!txtEl || !barEl) return;
+  txtEl.textContent = `${totalBytes} / ${MACRO_FLASH_MAX_BYTES} B (${pct.toFixed(1)}%) • M${state.selectedMacroIdx + 1}: ${activeBytes} B`;
+  barEl.style.width = `${Math.max(1.5, pct)}%`;
+  const color = pct >= 95 ? "#ef4444" : pct >= 75 ? "#f59e0b" : "var(--via-ok)";
+  txtEl.style.color = color;
+  barEl.style.background = color;
+}
+
+function switchMacroSubTab(sub) {
+  if (sub !== "record" && macroRecording) stopMacroRecording();
+  $("macroSubTabs").querySelectorAll(".chip").forEach((b) => {
+    b.classList.toggle("active", b.dataset.msub === sub);
+  });
+  for (const id of ["text", "record", "capture", "memory"]) {
+    const pane = $(`macro-sub-${id}`);
+    if (pane) pane.style.display = id === sub ? "flex" : "none";
+  }
+  if (sub === "memory") updateMacroMemoryUI();
+}
+
+const DOM_MOD_CODE_TO_HID = {
+  ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
+  ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
+};
+
+let macroRecording = false;
+let macroRecLastTime = null;
+let macroRecHasEvent = false;
+
+function stopMacroRecording() {
+  if (!macroRecording) return;
+  macroRecording = false;
+  macroRecLastTime = null;
+  macroRecHasEvent = false;
+  const btn = $("btnMacroRecord");
+  if (btn) {
+    btn.classList.remove("btn-recording");
+    btn.textContent = t("macroRecordStart");
+  }
+  const st = $("macroRecordStatus");
+  if (st) st.textContent = t("macroRecordHint");
+}
+
+function toggleMacroRecording() {
+  if (macroRecording) {
+    stopMacroRecording();
+    return;
+  }
+  macroRecording = true;
+  macroRecLastTime = null;
+  macroRecHasEvent = false;
+  const btn = $("btnMacroRecord");
+  if (btn) {
+    btn.blur(); // Prevent Space/Enter from re-clicking the button while recording
+    btn.classList.add("btn-recording");
+    btn.textContent = t("macroRecordStop");
+  }
+  const st = $("macroRecordStatus");
+  if (st) {
+    st.textContent =
+      state.lang === "vi"
+        ? "Đang ghi phím thời gian thực... Bấm 'Dừng ghi' khi xong."
+        : "Recording live keystrokes... Click 'Stop Recording' when done.";
+  }
+}
+
+function handleMacroRecordEvent(e, isUp) {
+  if (!macroRecording || state.activeTab !== "macros") return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!isUp && e.repeat) return;
+
+  const hid = DOM_CODE_TO_HID[e.code] ?? DOM_MOD_CODE_TO_HID[e.code];
+  if (hid === undefined) return;
+
+  const activeMacro = state.macros[state.selectedMacroIdx];
+  if (!activeMacro) return;
+
+  const now = performance.now();
+  if (macroRecHasEvent && macroRecLastTime !== null && activeMacro.events.length > 0) {
+    const dt = Math.max(1, Math.min(65535, Math.round(now - macroRecLastTime)));
+    activeMacro.events[activeMacro.events.length - 1].delay = dt;
+  }
+
+  activeMacro.events.push({
+    code: hid,
+    isUp,
+    type: 0,
+    delay: 20,
+  });
+  macroRecLastTime = now;
+  macroRecHasEvent = true;
+
+  renderMacroEditor();
+  renderMacroKeyTiles();
+  const st = $("macroRecordStatus");
+  if (st) {
+    st.textContent =
+      state.lang === "vi"
+        ? `Đang ghi... (${activeMacro.events.length} bước)`
+        : `Recording... (${activeMacro.events.length} steps)`;
+  }
+}
+
 function renderMacroEditor() {
+  updateMacroMemoryUI();
   const slotList = $("macroSlotList");
   slotList.innerHTML = "";
   state.macros.forEach((m, idx) => {
@@ -924,6 +1107,19 @@ async function pullFromDevice() {
     dev.log("SYS", `Config read fallback: ${err.message}`);
   }
 
+  try {
+    const hwMacros = await dev.readMacros();
+    if (hwMacros && hwMacros.length) {
+      for (let i = 0; i < 8; i++) {
+        state.macros[i] = hwMacros[i] || { name: `Macro ${i + 1}`, events: [] };
+      }
+      renderMacroEditor();
+      renderMacroKeyTiles();
+    }
+  } catch (err) {
+    dev.log("SYS", `Macro read fallback: ${err.message}`);
+  }
+
   syncConfigControls();
   snapshotSavedKeymap();
   renderKeyboard();
@@ -1130,6 +1326,7 @@ function importProfileJson(text) {
 
 /* ==================== NAVIGATION & EVENTS ==================== */
 function switchTab(tabName) {
+  if (tabName !== "macros" && macroRecording) stopMacroRecording();
   state.activeTab = tabName;
   $("mainTabs").querySelectorAll(".via-nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tabName);
@@ -1328,7 +1525,23 @@ function wireEvents() {
     renderMatrixInspector();
   });
 
+  $("macroModeSelect").addEventListener("change", () => {
+    const modeObj = MACRO_MODES.find((m) => m.id === $("macroModeSelect").value) || MACRO_MODES[0];
+    $("macroRepeatWrap").style.display = modeObj.needsCount ? "flex" : "none";
+  });
+
   // Onboard Hardware Macro Editor (CMD 0x15)
+  $("macroSubTabs").querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => switchMacroSubTab(btn.dataset.msub));
+  });
+  $("macroDelayInput").addEventListener("input", (e) => {
+    $("macroDelayCapture").value = e.target.value;
+  });
+  $("macroDelayCapture").addEventListener("input", (e) => {
+    $("macroDelayInput").value = e.target.value;
+  });
+  $("btnMacroRecord").addEventListener("click", () => toggleMacroRecording());
+
   $("btnMacroGenText").addEventListener("click", () => {
     const txt = $("macroTextInput").value;
     if (!txt) return;
@@ -1509,6 +1722,19 @@ function wireEvents() {
     musicEngine.setDemoAudible(e.target.checked);
   });
 
+  // Tester controls
+  $("testerThreshold").addEventListener("input", (e) => {
+    testerState.thresholdMs = Number(e.target.value);
+    $("testerThresholdVal").textContent = `${testerState.thresholdMs} ms`;
+  });
+  $("testerLockKeys").addEventListener("change", (e) => {
+    testerState.lockKeys = e.target.checked;
+  });
+  $("testerSoundEnabled").addEventListener("change", (e) => {
+    testerState.soundEnabled = e.target.checked;
+  });
+  $("btnTesterReset").addEventListener("click", () => resetKeyTester());
+
   // System sidebar & controls
   $("sysSubTabs").querySelectorAll(".sidebar-item").forEach((btn) => {
     btn.addEventListener("click", () => switchSysSubTab(btn.dataset.sub));
@@ -1520,8 +1746,17 @@ function wireEvents() {
   $("btnApplySystem").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     try {
-      await dev.writeConfig(state.config);
+      await dev.writeSystemFlags(state.config);
       showToast(t("msgSavedSystem"));
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+  $("btnReadMacroFlash").addEventListener("click", async () => {
+    if (!dev.connected) return showToast(t("msgNeedConnect"), true);
+    try {
+      await dev.readMacrosRaw(112);
+      showToast("Đã đọc vùng Macro Flash (xem Log HID)");
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1625,6 +1860,210 @@ if (window.nt75Desktop && typeof window.nt75Desktop.onGlobalTg === "function") {
     handleTgLayerSwitch(targetLayer);
   });
 }
+
+/* ==================== KEY TESTER & SWITCH CHATTER DETECTOR ==================== */
+const DOM_CODE_TO_UI = {
+  Escape: 0, F1: 1, F2: 2, F3: 3, F4: 4, F5: 5, F6: 6, F7: 7, F8: 8, F9: 9, F10: 10, F11: 11, F12: 12, PrintScreen: 13,
+  Backquote: 21, Digit1: 22, Digit2: 23, Digit3: 24, Digit4: 25, Digit5: 26, Digit6: 27, Digit7: 28, Digit8: 29, Digit9: 30, Digit0: 31, Minus: 32, Equal: 33, Backspace: 34, Delete: 56,
+  Tab: 42, KeyQ: 43, KeyW: 44, KeyE: 45, KeyR: 46, KeyT: 47, KeyY: 48, KeyU: 49, KeyI: 50, KeyO: 51, KeyP: 52, BracketLeft: 53, BracketRight: 54, Backslash: 55, PageUp: 37,
+  CapsLock: 63, KeyA: 64, KeyS: 65, KeyD: 66, KeyF: 67, KeyG: 68, KeyH: 69, KeyJ: 70, KeyK: 71, KeyL: 72, Semicolon: 73, Quote: 74, Enter: 75, PageDown: 58,
+  ShiftLeft: 84, KeyZ: 85, KeyX: 86, KeyC: 87, KeyV: 88, KeyB: 89, KeyN: 90, KeyM: 91, Comma: 92, Period: 93, Slash: 94, ShiftRight: 95, ArrowUp: 96, End: 57,
+  ControlLeft: 105, MetaLeft: 106, AltLeft: 107, Space: 108, AltRight: 109, ControlRight: 112, ArrowLeft: 113, ArrowDown: 114, ArrowRight: 115,
+};
+
+const testerState = {
+  thresholdMs: 80,
+  lockKeys: true,
+  soundEnabled: true,
+  audioCtx: null,
+  tested: new Set(),
+  pressedUi: new Set(),
+  chatterUi: new Set(),
+  keyStats: new Map(), // e.code -> { label, uiIndex, presses, lastDown, lastUp, chatterCount, minGapMs }
+  history: [],
+  totalPresses: 0,
+  minGapMs: null,
+};
+
+function playTesterKeySound(isChatter = false) {
+  if (!testerState.soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!testerState.audioCtx || testerState.audioCtx.state === "closed") {
+      testerState.audioCtx = new AudioCtx();
+    }
+    const ctx = testerState.audioCtx;
+    if (ctx.state === "suspended") ctx.resume();
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    if (isChatter) {
+      // Distinct double-click warning beep
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(660, now + 0.045);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } else {
+      // Crisp tactile keycap click
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.032);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.04);
+    }
+  } catch (_) {}
+}
+
+function resetKeyTester() {
+  testerState.tested.clear();
+  testerState.pressedUi.clear();
+  testerState.chatterUi.clear();
+  testerState.keyStats.clear();
+  testerState.history = [];
+  testerState.totalPresses = 0;
+  testerState.minGapMs = null;
+  renderKeyTesterUI();
+  renderKeyboard();
+}
+
+function renderKeyTesterUI() {
+  $("testerTestedCount").textContent = `${testerState.tested.size} / 81`;
+  $("testerTotalPresses").textContent = String(testerState.totalPresses);
+
+  const chatterEntries = [...testerState.keyStats.values()].filter((s) => s.chatterCount > 0);
+  const chatterEl = $("testerChatterCount");
+  chatterEl.textContent = String(chatterEntries.length);
+  chatterEl.style.color = chatterEntries.length > 0 ? "#ef4444" : "var(--via-ok)";
+  $("testerMinGap").textContent = testerState.minGapMs !== null ? `${Math.round(testerState.minGapMs)} ms` : "—";
+
+  const badge = $("testerStatusBadge");
+  const statusTxt = $("testerStatusText");
+  const listEl = $("testerChatterList");
+  listEl.innerHTML = "";
+
+  if (chatterEntries.length === 0) {
+    badge.className = "status-pill connected";
+    statusTxt.textContent = t("testerStatusClean");
+    const empty = document.createElement("span");
+    empty.className = "muted";
+    empty.style.fontSize = "12px";
+    empty.textContent = t("testerChatterEmpty");
+    listEl.appendChild(empty);
+  } else {
+    badge.className = "status-pill";
+    badge.style.borderColor = "#ef4444";
+    badge.style.color = "#fecaca";
+    statusTxt.textContent =
+      state.lang === "vi"
+        ? `Phát hiện ${chatterEntries.length} phím bị Double-Click!`
+        : `${chatterEntries.length} chattering key(s) detected!`;
+    for (const s of chatterEntries) {
+      const chip = document.createElement("span");
+      chip.className = "chip tester-chip-chatter";
+      chip.textContent = `⚠️ ${s.label} — ${s.chatterCount}x (min ${Math.round(s.minGapMs)} ms)`;
+      listEl.appendChild(chip);
+    }
+  }
+
+  const histEl = $("testerHistory");
+  histEl.innerHTML = "";
+  for (const item of testerState.history) {
+    const chip = document.createElement("span");
+    chip.className = `chip ${item.isChatter ? "tester-chip-chatter" : "tester-chip-ok"}`;
+    const gapStr = item.gapMs !== null ? ` • ${Math.round(item.gapMs)}ms` : "";
+    chip.textContent = `${item.isChatter ? "⚠️ " : ""}${item.label}${gapStr}`;
+    histEl.appendChild(chip);
+  }
+}
+
+window.addEventListener("keydown", (e) => {
+  if (macroRecording && state.activeTab === "macros") {
+    handleMacroRecordEvent(e, false);
+    return;
+  }
+  if (state.activeTab !== "tester") return;
+  if (testerState.lockKeys) e.preventDefault();
+  if (e.repeat) return;
+
+  const now = performance.now();
+  const code = e.code || e.key;
+  const uiIdx = DOM_CODE_TO_UI[code];
+  const layoutKey = uiIdx !== undefined ? NT75_LAYOUT.find((k) => k.uiIndex === uiIdx) : null;
+  const label = layoutKey ? layoutKey.label : code;
+
+  let st = testerState.keyStats.get(code);
+  if (!st) {
+    st = { label, uiIndex: uiIdx, presses: 0, lastDown: null, lastUp: null, chatterCount: 0, minGapMs: null };
+    testerState.keyStats.set(code, st);
+  }
+
+  // Measure both up->down (classic switch bounce/chatter) and down->down interval
+  const upToDown = st.lastUp !== null ? now - st.lastUp : null;
+  const downToDown = st.lastDown !== null ? now - st.lastDown : null;
+  const gapMs = upToDown !== null && downToDown !== null ? Math.min(upToDown, downToDown) : (upToDown ?? downToDown);
+
+  let isChatter = false;
+  if (gapMs !== null) {
+    if (st.minGapMs === null || gapMs < st.minGapMs) st.minGapMs = gapMs;
+    if (testerState.minGapMs === null || gapMs < testerState.minGapMs) testerState.minGapMs = gapMs;
+    if (gapMs < testerState.thresholdMs) {
+      isChatter = true;
+      st.chatterCount++;
+      if (uiIdx !== undefined) testerState.chatterUi.add(uiIdx);
+    }
+  }
+
+  st.presses++;
+  st.lastDown = now;
+  testerState.totalPresses++;
+
+  if (uiIdx !== undefined) {
+    testerState.tested.add(uiIdx);
+    testerState.pressedUi.add(uiIdx);
+    const vis = keycapVisuals.get(uiIdx);
+    if (vis && vis.el) {
+      vis.el.classList.add("test-tested", "test-pressed");
+      if (isChatter) vis.el.classList.add("test-chatter");
+    }
+  }
+
+  testerState.history.unshift({ label, code, gapMs, isChatter });
+  if (testerState.history.length > 48) testerState.history.pop();
+  playTesterKeySound(isChatter);
+  renderKeyTesterUI();
+}, true);
+
+window.addEventListener("keyup", (e) => {
+  if (macroRecording && state.activeTab === "macros") {
+    handleMacroRecordEvent(e, true);
+    return;
+  }
+  if (state.activeTab !== "tester") return;
+  if (testerState.lockKeys) e.preventDefault();
+
+  const now = performance.now();
+  const code = e.code || e.key;
+  const st = testerState.keyStats.get(code);
+  if (st) st.lastUp = now;
+
+  const uiIdx = DOM_CODE_TO_UI[code];
+  if (uiIdx !== undefined) {
+    testerState.pressedUi.delete(uiIdx);
+    const vis = keycapVisuals.get(uiIdx);
+    if (vis && vis.el) vis.el.classList.remove("test-pressed");
+  }
+}, true);
 
 // Bootstrap
 initDefaults();

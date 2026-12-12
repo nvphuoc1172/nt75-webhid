@@ -335,23 +335,28 @@ export const SPECIAL_KEYS = [
   })),
 ];
 
-// Hardware macro binding keys: 0x70 = play once, 0x71 = repeat/loop while held or toggled
-export const MACRO_KEYS = [
-  ...Array.from({ length: 8 }, (_, idx) => ({
-    bytes: [0x70, idx, 0x01],
-    id: `macro_${idx}`,
-    short: `M${idx + 1}`,
-    vi: `Macro #${idx + 1} (Chạy 1 lần)`,
-    en: `Macro #${idx + 1} (Play Once)`,
-  })),
-  ...Array.from({ length: 8 }, (_, idx) => ({
-    bytes: [0x71, idx, 0x01],
-    id: `macro_loop_${idx}`,
-    short: `M${idx + 1}↻`,
-    vi: `Macro #${idx + 1} (Lặp — 0x71)`,
-    en: `Macro #${idx + 1} (Repeat — 0x71)`,
-  })),
+// 5 official NT75 Macro execution modes verified on real VS11K09A hardware:
+//   0x71 <idx> <N>  = Play N times (N=1 -> Regular, N=2..255 -> Stop after N times)
+//   0x70 <idx> 0x01 = Release Stop (loop while held, finish cycle on release)
+//   0x70 <idx> 0x02 = Press Down (toggle loop on/off)
+//   0x70 <idx> 0x03 = Release Immediately (loop while held, stop immediately on release)
+export const MACRO_MODES = [
+  { id: "regular", opcode: 0x71, param: 0x01, vi: "Chạy 1 lần (Regular)", en: "Regular (Play Once)" },
+  { id: "release_stop", opcode: 0x70, param: 0x01, vi: "Giữ để lặp, nhả hết vòng (Release Stop)", en: "Release Stop (Finish Cycle)" },
+  { id: "press_down", opcode: 0x70, param: 0x02, vi: "Nhấn để bật/tắt lặp (Press Down / Toggle)", en: "Press Down (Toggle Loop)" },
+  { id: "release_imm", opcode: 0x70, param: 0x03, vi: "Giữ để lặp, nhả dừng ngay (Release Immediately)", en: "Release Immediately" },
+  { id: "repeat_n", opcode: 0x71, needsCount: true, vi: "Lặp theo số lần chỉ định (Stop after N times)", en: "Stop after specified number of times" },
 ];
+
+// 8 onboard hardware macro slots (M1..M8)
+export const MACRO_KEYS = Array.from({ length: 8 }, (_, idx) => ({
+  index: idx,
+  bytes: [0x71, idx, 0x01],
+  id: `macro_${idx}`,
+  short: `M${idx + 1}`,
+  vi: `Macro #${idx + 1}`,
+  en: `Macro #${idx + 1}`,
+}));
 
 // 21 Backlight modes matching DefaultData/default_light.json (array[0])
 export const LIGHT_MODES = [
@@ -530,11 +535,27 @@ export function describeKeycode(bytes, lang = "vi") {
     return { short: keyShort, full: keyFull };
   }
 
-  if (t === 0x70) {
-    return { short: `M${b1 + 1}`, full: lang === "vi" ? `Macro #${b1 + 1} (Chạy 1 lần)` : `Macro #${b1 + 1} (Play Once)` };
-  }
   if (t === 0x71) {
-    return { short: `M${b1 + 1}↻`, full: lang === "vi" ? `Macro #${b1 + 1} (Lặp)` : `Macro #${b1 + 1} (Repeat)` };
+    const cnt = b2 || 1;
+    if (cnt > 1) {
+      return {
+        short: `M${b1 + 1}×${cnt}`,
+        full: lang === "vi" ? `Macro #${b1 + 1} (Lặp ${cnt} lần)` : `Macro #${b1 + 1} (Repeat ${cnt}x)`,
+      };
+    }
+    return { short: `M${b1 + 1}`, full: lang === "vi" ? `Macro #${b1 + 1} (Regular — 1 lần)` : `Macro #${b1 + 1} (Regular — Once)` };
+  }
+  if (t === 0x70) {
+    if (b2 === 0x01) {
+      return { short: `M${b1 + 1}↻`, full: lang === "vi" ? `Macro #${b1 + 1} (Release Stop)` : `Macro #${b1 + 1} (Release Stop)` };
+    }
+    if (b2 === 0x02) {
+      return { short: `M${b1 + 1}⏯`, full: lang === "vi" ? `Macro #${b1 + 1} (Press Down / Toggle)` : `Macro #${b1 + 1} (Press Down / Toggle)` };
+    }
+    if (b2 === 0x03) {
+      return { short: `M${b1 + 1}⚡`, full: lang === "vi" ? `Macro #${b1 + 1} (Release Immediately)` : `Macro #${b1 + 1} (Release Immediately)` };
+    }
+    return { short: `M${b1 + 1}`, full: lang === "vi" ? `Macro #${b1 + 1} (Mode 0x${b2.toString(16).toUpperCase()})` : `Macro #${b1 + 1} (Mode 0x${b2.toString(16).toUpperCase()})` };
   }
 
   return {

@@ -14,6 +14,7 @@ const path = require("path");
 
 const NT75_VIDS = new Set([0x320f, 0x0c45]);
 const ICON_PATH = path.join(__dirname, "icon.png");
+const TRAY_ICON_PATH = path.join(__dirname, "tray-icon.png");
 
 // USB HID Usage (Page 0x07) -> W3C KeyboardEvent.code
 const HID_USAGE_TO_DOM_CODE = {
@@ -420,7 +421,8 @@ function stopLinuxHidrawMonitor() {
 
 function createTray() {
   try {
-    const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 });
+    const iconFile = fs.existsSync(TRAY_ICON_PATH) ? TRAY_ICON_PATH : ICON_PATH;
+    const icon = nativeImage.createFromPath(iconFile).resize({ width: 22, height: 22 });
     tray = new Tray(icon);
     tray.setToolTip("NT75 Keymap Configurator");
     const contextMenu = Menu.buildFromTemplate([

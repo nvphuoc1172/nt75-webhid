@@ -165,8 +165,10 @@ export class NT75Device {
   }
 
   get productName() {
-    if (this.demoMode) return "Next Time 75 (Chế độ Mô phỏng / Demo)";
-    return this.device ? `${this.device.productName || "NT75"} (${this.device.vendorId.toString(16)}:${this.device.productId.toString(16)})` : "";
+    if (this.demoMode) return "Next Time 75 (Demo)";
+    if (!this.device) return "";
+    if (this.device.productId === 0x5001) return "Next Time 75 Wireless";
+    return "Next Time 75";
   }
 
   log(dir, msg, bytes = null) {
@@ -178,25 +180,10 @@ export class NT75Device {
     });
   }
 
-  async connect() {
-    if (!("hid" in navigator)) {
-      throw new Error("Trình duyệt này không hỗ trợ WebHID. Hãy dùng Google Chrome hoặc Microsoft Edge.");
-    }
-    const devices = await navigator.hid.requestDevice({ filters: NT75_FILTERS });
-    if (!devices || devices.length === 0) {
-      throw new Error("Không có thiết bị nào được chọn.");
-    }
-
-    // Prefer exact UsagePage 0xFF1C / Usage 0x0092 collection
-    let target = devices.find((d) =>
-      d.collections.some((c) => c.usagePage === 0xff1c && c.usage === 0x0092)
-    );
-    if (!target) target = devices[0];
-
+  async _openTargetDevice(target) {
     if (this.device && this.device !== target) {
       await this.disconnect();
     }
-
     this.demoMode = false;
     this.device = target;
     if (!this.device.opened) {
@@ -214,6 +201,45 @@ export class NT75Device {
     this.log("SYS", `Connected: ${this.productName} (chunk=${this.chunkSize}B)`);
 
     await this.initializeHardwareState();
+  }
+
+  async connect() {
+    if (!("hid" in navigator)) {
+      throw new Error("Trình duyệt này không hỗ trợ WebHID. Hãy dùng Google Chrome hoặc Microsoft Edge.");
+    }
+    const devices = await navigator.hid.requestDevice({ filters: NT75_FILTERS });
+    if (!devices || devices.length === 0) {
+      throw new Error("Không có thiết bị nào được chọn.");
+    }
+
+    // Prefer exact UsagePage 0xFF1C / Usage 0x0092 collection
+    const target =
+      devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c && c.usage === 0x0092)) ||
+      devices[0];
+    await this._openTargetDevice(target);
+  }
+
+  /**
+   * Auto-connect to an already-authorized NT75 device (navigator.hid.getDevices()).
+   * Returns true if connected, false if no saved permission or device not plugged in.
+   */
+  async autoConnect() {
+    if (!("hid" in navigator) || this.connected) return false;
+    try {
+      const devices = await navigator.hid.getDevices();
+      const nt75Devices = (devices || []).filter((d) =>
+        NT75_FILTERS.some((f) => f.vendorId === d.vendorId && (!f.productId || f.productId === d.productId))
+      );
+      if (nt75Devices.length === 0) return false;
+      const target =
+        nt75Devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c && c.usage === 0x0092)) ||
+        nt75Devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c)) ||
+        nt75Devices[0];
+      await this._openTargetDevice(target);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   connectDemo() {
@@ -538,28 +564,16 @@ export class NT75Device {
    * session (matching how the official OEM app toggles each checkbox individually).
    */
   async writeSystemFlags(cfg) {
-    const flags = [
-      [19, cfg.winLock ? 1 : 0],
-      [20, cfg.wasdSwap ? 1 : 0],
-      [21, cfg.key6Mode ? 1 : 0],
-      [22, (cfg.pollingRate || 0) & 0xff],
-    ];
-
+    const pollRate = (cfg.pollingRate || 0) & 0xff;
     return this._withCmdLock(async () => {
-      for (const [addr, val] of flags) {
-        await this.beginSession();
-        try {
-          const pkt = buildPacket(CMD.WRITE_CONFIG, 1, addr, new Uint8Array([val]));
-          await this._sendAndRecv(pkt, CMD.WRITE_CONFIG);
-        } finally {
-          await this.endSession();
-        }
+      await this.beginSession();
+      try {
+        const pkt = buildPacket(CMD.WRITE_CONFIG, 1, 22, new Uint8Array([pollRate]));
+        await this._sendAndRecv(pkt, CMD.WRITE_CONFIG);
+      } finally {
+        await this.endSession();
       }
-
-      this.log(
-        "SYS",
-        `Applied system flags (WinLock=${flags[0][1]}, WASD=${flags[1][1]}, 6KRO=${flags[2][1]}, Poll=${flags[3][1]})`
-      );
+      this.log("SYS", `Applied USB Polling Rate (Poll=${pollRate})`);
     });
   }
 

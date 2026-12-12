@@ -101,6 +101,9 @@ const state = {
   profileIndex: 0,
   activeLayer: 0,
   selectedUiIndex: 0,
+  selectedTarget: "key", // "key" | "knob"
+  selectedKnobAction: "ccw", // "ccw" | "press" | "cw"
+  caseColor: localStorage.getItem("nt75_case_color") || "milky",
   selectedModifiers: 0,
   selectedMacroIdx: 0,
   lightSubTab: "effects",
@@ -297,9 +300,27 @@ function updateConnectionUI() {
 }
 
 /* ==================== SCULPTED VIA KEYBOARD VISUAL ==================== */
+function applyCaseColor(colorId) {
+  const valid = ["milky", "black", "white", "transparent", "pink", "yellow"];
+  const chosen = valid.includes(colorId) ? colorId : "milky";
+  state.caseColor = chosen;
+  try {
+    localStorage.setItem("nt75_case_color", chosen);
+  } catch (_) {}
+  const chassis = $("keyboardChassis");
+  if (chassis) chassis.dataset.case = chosen;
+  const pills = $("caseColorPills");
+  if (pills) {
+    pills.querySelectorAll(".case-dot").forEach((b) => {
+      b.classList.toggle("active", b.dataset.case === chosen);
+    });
+  }
+}
+
 function renderKeyboard() {
   const chassis = $("keyboardChassis");
-  chassis.querySelectorAll(".keycap").forEach((el) => el.remove());
+  chassis.dataset.case = state.caseColor || "milky";
+  chassis.querySelectorAll(".keycap, .knob-widget").forEach((el) => el.remove());
   keycapVisuals.clear();
 
   const unit = 54;
@@ -327,7 +348,7 @@ function renderKeyboard() {
       (state.activeLayer === 0 && state.trnsKeys.has(k.uiIndex) && !isModified);
     const isBlank = !isTrns && bytesEqual(assigned, BLANK_KEY);
 
-    if (k.uiIndex === state.selectedUiIndex && state.activeTab === "keymap") {
+    if (k.uiIndex === state.selectedUiIndex && state.selectedTarget === "key" && state.activeTab === "keymap") {
       el.classList.add("selected");
     }
     if (isUnsaved) el.classList.add("unsaved");
@@ -364,22 +385,27 @@ function renderKeyboard() {
       dish.appendChild(subSpan);
     }
 
-    // Subtle LED bar at bottom of keycap dish
+    // Enlarged LED bar + soft glow at bottom of keycap dish
     const led = document.createElement("div");
     led.className = "keycap-led";
+    let ledCssColor = "transparent";
     if (state.config.ledModeHw === 21 || state.config.brightness === 0) {
-      led.style.background = "transparent";
+      ledCssColor = "transparent";
     } else if (state.config.ledModeHw === 20) {
       const c = state.perKeyColors[k.uiIndex] || { r: 0, g: 0, b: 0 };
-      led.style.background = `rgb(${c.r}, ${c.g}, ${c.b})`;
+      ledCssColor = c.r + c.g + c.b > 6 ? `rgb(${c.r}, ${c.g}, ${c.b})` : "transparent";
       if (isPerKeyMode && c.r + c.g + c.b > 20) {
-        dish.style.boxShadow = `inset 0 0 0 1px rgb(${c.r}, ${c.g}, ${c.b})`;
+        dish.style.boxShadow = `inset 0 0 0 1.5px rgb(${c.r}, ${c.g}, ${c.b}), inset 0 -12px 16px rgba(${c.r}, ${c.g}, ${c.b}, 0.28)`;
       }
     } else if (state.config.multiColor || state.config.ledModeHw === 4) {
       const hue = Math.round((k.x / 16.25) * 300);
-      led.style.background = `hsl(${hue}, 90%, 60%)`;
+      ledCssColor = `hsl(${hue}, 92%, 62%)`;
     } else {
-      led.style.background = `rgb(${state.config.red}, ${state.config.green}, ${state.config.blue})`;
+      ledCssColor = `rgb(${state.config.red}, ${state.config.green}, ${state.config.blue})`;
+    }
+    led.style.background = ledCssColor;
+    if (ledCssColor !== "transparent") {
+      led.style.boxShadow = `0 0 8px ${ledCssColor}`;
     }
     dish.appendChild(led);
     el.appendChild(dish);
@@ -401,6 +427,7 @@ function renderKeyboard() {
         };
         renderKeyboard();
       } else {
+        state.selectedTarget = "key";
         state.selectedUiIndex = k.uiIndex;
         if (state.activeTab !== "keymap") switchTab("keymap");
         renderKeyboard();
@@ -410,6 +437,21 @@ function renderKeyboard() {
 
     chassis.appendChild(el);
   }
+
+  // Render Rotary Knob at top-right of NT75 chassis
+  const knobEl = document.createElement("button");
+  knobEl.type = "button";
+  knobEl.className = `knob-widget${state.selectedTarget === "knob" && state.activeTab === "keymap" ? " selected" : ""}`;
+  knobEl.title = state.lang === "vi" ? "Núm xoay (Nhấp để tùy chỉnh)" : "Rotary Knob (Click to configure)";
+  knobEl.innerHTML = `<span>KNOB</span><small>${describeKeycode(state.knob.press, state.lang).short}</small>`;
+  knobEl.addEventListener("click", () => {
+    if (state.activeTab === "tester") return;
+    state.selectedTarget = "knob";
+    if (state.activeTab !== "keymap") switchTab("keymap");
+    renderKeyboard();
+    renderSelectedKeyPanel();
+  });
+  chassis.appendChild(knobEl);
 }
 
 /* ==================== VIA VISUAL KEYCODE PICKER ==================== */
@@ -532,16 +574,36 @@ function renderQuickCategories() {
 }
 
 function renderSelectedKeyPanel() {
-  const uiIdx = state.selectedUiIndex;
-  const keyMeta = NT75_LAYOUT.find((k) => k.uiIndex === uiIdx);
-  if (!keyMeta) {
-    $("selectedKeyEmpty").style.display = "block";
-    $("selectedKeyInfo").style.display = "none";
+  const emptyEl = $("selectedKeyEmpty");
+  const keyEl = $("selectedKeyInfo");
+  const knobEl = $("selectedKnobInfo");
+
+  if (state.selectedTarget === "knob") {
+    emptyEl.style.display = "none";
+    keyEl.style.display = "none";
+    knobEl.style.display = "flex";
+    $("knobValCcw").textContent = describeKeycode(state.knob.ccw, state.lang).short;
+    $("knobValPress").textContent = describeKeycode(state.knob.press, state.lang).short;
+    $("knobValCw").textContent = describeKeycode(state.knob.cw, state.lang).short;
+    $("knobActionList").querySelectorAll(".knob-action-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.knobAct === state.selectedKnobAction);
+    });
+    const hasSlots = dev.knobSlots.ccw !== null || dev.knobSlots.press !== null || dev.knobSlots.cw !== null;
+    $("knobNoSlotNote").style.display = dev.connected && !dev.demoMode && !hasSlots ? "block" : "none";
     return;
   }
 
-  $("selectedKeyEmpty").style.display = "none";
-  $("selectedKeyInfo").style.display = "flex";
+  knobEl.style.display = "none";
+  const uiIdx = state.selectedUiIndex;
+  const keyMeta = NT75_LAYOUT.find((k) => k.uiIndex === uiIdx);
+  if (!keyMeta) {
+    emptyEl.style.display = "block";
+    keyEl.style.display = "none";
+    return;
+  }
+
+  emptyEl.style.display = "none";
+  keyEl.style.display = "flex";
 
   const def = getDefaultForLayer(state.activeLayer, uiIdx);
   const cur = getActiveLayerMap()[uiIdx] || def;
@@ -567,6 +629,15 @@ const ORDERED_UI_SLOTS = [...NT75_LAYOUT]
   .map((k) => k.uiIndex);
 
 function assignSelectedKey(bytes, markTrns = false, autoAdvance = true) {
+  if (state.selectedTarget === "knob") {
+    const act = state.selectedKnobAction || "ccw";
+    state.knob[act] = [...bytes];
+    renderKeyboard();
+    renderSelectedKeyPanel();
+    renderMatrixInspector();
+    return;
+  }
+
   const uiIdx = state.selectedUiIndex;
   if (uiIdx === null || uiIdx === undefined) return;
   if (state.activeLayer === 0) {
@@ -945,9 +1016,6 @@ function syncConfigControls() {
   $("colorPicker").value = rgbToHex(c.red, c.green, c.blue);
   $("customGroupSelect").value = String(c.customGroup || 0);
 
-  $("sysWinLock").checked = Boolean(c.winLock);
-  $("sysWasdSwap").checked = Boolean(c.wasdSwap);
-  $("sysKey6").checked = Boolean(c.key6Mode);
   $("sysPollingRate").value = String(c.pollingRate || 0);
 }
 
@@ -1507,6 +1575,19 @@ function wireEvents() {
     });
   });
 
+  // 6 NT75 Case Color variants
+  $("caseColorPills").querySelectorAll(".case-dot").forEach((btn) => {
+    btn.addEventListener("click", () => applyCaseColor(btn.dataset.case));
+  });
+
+  // Knob Inspector action selector
+  $("knobActionList").querySelectorAll(".knob-action-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selectedKnobAction = btn.dataset.knobAct || "ccw";
+      renderSelectedKeyPanel();
+    });
+  });
+
   // Assign Hardware Fn (A0 01 00) directly to the selected key
   $("btnSetSelectedAsFn").addEventListener("click", () => {
     assignSelectedKey(HW_FN_KEY);
@@ -1562,6 +1643,7 @@ function wireEvents() {
   }
 
   $("btnFlashKeymap").addEventListener("click", handleSaveKeymap);
+  $("btnFlashKnob").addEventListener("click", handleSaveKeymap);
   $("btnSaveKeymapMain").addEventListener("click", handleSaveKeymap);
 
   $("btnResetLayer").addEventListener("click", () => {
@@ -1802,9 +1884,6 @@ function wireEvents() {
   $("sysSubTabs").querySelectorAll(".sidebar-item").forEach((btn) => {
     btn.addEventListener("click", () => switchSysSubTab(btn.dataset.sub));
   });
-  $("sysWinLock").addEventListener("change", (e) => { state.config.winLock = e.target.checked; });
-  $("sysWasdSwap").addEventListener("change", (e) => { state.config.wasdSwap = e.target.checked; });
-  $("sysKey6").addEventListener("change", (e) => { state.config.key6Mode = e.target.checked; });
   $("sysPollingRate").addEventListener("change", (e) => { state.config.pollingRate = Number(e.target.value); });
   $("btnApplySystem").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
@@ -2293,14 +2372,44 @@ window.addEventListener("blur", () => {
   rawHeldModCodes.clear();
 });
 
+// Global Auto-Connect to previously authorized NT75 HID device
+async function tryAutoConnectSavedHid(silent = true) {
+  if (dev.connected) return;
+  try {
+    const ok = await dev.autoConnect();
+    if (ok) {
+      await pullFromDevice();
+      updateConnectionUI();
+      if (!silent) showToast(t("msgConnected"));
+    }
+  } catch (err) {
+    dev.log("SYS", `Auto-connect skipped: ${err.message}`);
+  }
+}
+
+if ("hid" in navigator) {
+  navigator.hid.addEventListener("connect", () => {
+    setTimeout(() => tryAutoConnectSavedHid(false), 250);
+  });
+  navigator.hid.addEventListener("disconnect", async (e) => {
+    if (dev.device && e.device === dev.device) {
+      if (musicEngine.running) await stopMusicMode(false);
+      await dev.disconnect();
+      updateConnectionUI();
+    }
+  });
+}
+
 // Bootstrap
 initDefaults();
+applyCaseColor(state.caseColor);
 renderModifierChips();
 renderColorSwatches();
 syncConfigControls();
 wireEvents();
 applyLanguage();
 renderMatrixInspector();
+tryAutoConnectSavedHid(true);
 
 window.addEventListener("beforeunload", () => {
   if (musicEngine.running) musicEngine.stop();

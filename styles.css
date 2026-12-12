@@ -91,41 +91,42 @@ button, input, select {
 }
 
 .via-logo {
-  font-weight: 900;
-  font-size: 16px;
-  letter-spacing: 1px;
   color: var(--via-accent);
-  padding: 3px 8px;
-  border: 1.5px solid var(--via-accent);
-  border-radius: 6px;
+  width: 34px;
+  height: 34px;
+  border: 1.5px solid rgba(224, 90, 109, 0.55);
+  background: rgba(224, 90, 109, 0.1);
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .via-title-wrap {
   display: flex;
   flex-direction: column;
+  white-space: nowrap;
 }
 
 .via-title-wrap strong {
-  font-size: 13.5px;
+  font-size: 14px;
   letter-spacing: 0.2px;
-}
-
-.via-title-wrap small {
-  font-size: 11px;
-  color: var(--text-dim);
+  white-space: nowrap;
 }
 
 /* Centered VIA Icon Nav */
 .via-nav {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   height: 100%;
+  flex-shrink: 0;
 }
 
 .via-nav-btn {
   height: 100%;
-  padding: 0 16px;
+  padding: 0 13px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -136,6 +137,7 @@ button, input, select {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  white-space: nowrap;
   transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
 
@@ -397,11 +399,81 @@ button, input, select {
   margin: 0 auto;
   padding: 16px;
   border-radius: 14px;
-  background: linear-gradient(180deg, #1b1b21 0%, #111115 100%);
-  border: 2px solid #2b2b34;
+  background: linear-gradient(180deg, #e5e7f0 0%, #cfd3e2 100%);
+  border: 2px solid rgba(255, 255, 255, 0.72);
   box-shadow:
-    0 22px 48px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    0 22px 48px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 0 18px rgba(255, 255, 255, 0.35);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* 6 Official NT75 Case Color Variants (default: Milky / Frosted) */
+.keyboard-chassis[data-case="black"] {
+  background: linear-gradient(180deg, #1b1b21 0%, #111115 100%);
+  border-color: #2b2b34;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.keyboard-chassis[data-case="white"] {
+  background: linear-gradient(180deg, #f6f7fb 0%, #e5e8f0 100%);
+  border-color: #ffffff;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.5), inset 0 1px 0 #ffffff;
+}
+
+.keyboard-chassis[data-case="transparent"] {
+  background: linear-gradient(135deg, rgba(215, 224, 240, 0.28) 0%, rgba(145, 160, 185, 0.16) 100%);
+  border-color: rgba(226, 232, 240, 0.45);
+  box-shadow:
+    0 22px 48px rgba(0, 0, 0, 0.55),
+    inset 0 0 24px rgba(255, 255, 255, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.keyboard-chassis[data-case="milky"] {
+  background: linear-gradient(180deg, rgba(235, 237, 246, 0.9) 0%, rgba(208, 212, 226, 0.85) 100%);
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+.keyboard-chassis[data-case="pink"] {
+  background: linear-gradient(180deg, #f6bccb 0%, #e497aa 100%);
+  border-color: #fbd4de;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.keyboard-chassis[data-case="yellow"] {
+  background: linear-gradient(180deg, #f7d969 0%, #e4bc3b 100%);
+  border-color: #fce99f;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.case-color-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.case-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: var(--case-swatch);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.case-dot:hover {
+  transform: scale(1.12);
+}
+
+.case-dot.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--via-accent);
 }
 
 .keycap {
@@ -577,11 +649,13 @@ button, input, select {
 
 .keycap-led {
   position: absolute;
-  bottom: 0;
-  left: 4px;
-  right: 4px;
-  height: 2.5px;
-  border-radius: 2px;
+  bottom: 1px;
+  left: 3px;
+  right: 3px;
+  height: 6px;
+  border-radius: 3px;
+  opacity: 0.95;
+  transition: background 0.08s ease, box-shadow 0.08s ease;
 }
 
 /* Sculpted Rotary Knob */
@@ -662,8 +736,136 @@ button, input, select {
 
 .via-panel.active {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 205px 1fr;
   min-height: 360px;
+}
+
+.via-panel-3col.active {
+  grid-template-columns: 200px 1fr 250px;
+}
+
+.via-inspector {
+  background: var(--bg-sidebar);
+  border-left: 1px solid var(--border);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inspector-header {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.inspector-key-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspector-hex {
+  font-family: monospace;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+.inspector-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px 10px;
+}
+
+.inspector-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.inspector-actions .btn {
+  justify-content: center;
+  width: 100%;
+}
+
+.knob-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.knob-action-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.knob-action-btn:hover {
+  border-color: var(--border-hi);
+}
+
+.knob-action-btn.active {
+  border-color: var(--via-accent);
+  background: var(--via-accent-soft);
+}
+
+.knob-action-btn strong {
+  color: var(--via-accent);
+  font-size: 11.5px;
+}
+
+.fn-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.fn-guide-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.fn-guide-item kbd {
+  font-family: monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hi);
+  color: var(--via-accent);
+  white-space: nowrap;
 }
 
 .via-sidebar {

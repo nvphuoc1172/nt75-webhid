@@ -308,13 +308,57 @@ function applyCaseColor(colorId) {
     localStorage.setItem("nt75_case_color", chosen);
   } catch (_) {}
   const chassis = $("keyboardChassis");
-  if (chassis) chassis.dataset.case = chosen;
+  if (chassis) {
+    chassis.dataset.case = chosen;
+    if (chosen !== "milky" && chosen !== "transparent") {
+      chassis.style.boxShadow = "";
+      chassis.style.backgroundImage = "";
+    }
+  }
   const pills = $("caseColorPills");
   if (pills) {
     pills.querySelectorAll(".case-dot").forEach((b) => {
       b.classList.toggle("active", b.dataset.case === chosen);
     });
   }
+  if (!musicEngine.running && keycapVisuals.size > 0) {
+    renderRgbPreviewFrame(performance.now());
+  }
+}
+
+function updateTranslucentCaseGlow(sumR, sumG, sumB, litCount, totalCount) {
+  const chassis = $("keyboardChassis");
+  if (!chassis) return;
+  const isMilky = state.caseColor === "milky";
+  const isTrans = state.caseColor === "transparent";
+  if (!isMilky && !isTrans) {
+    chassis.style.boxShadow = "";
+    chassis.style.backgroundImage = "";
+    return;
+  }
+  if (litCount === 0) {
+    chassis.style.boxShadow = "";
+    chassis.style.backgroundImage = "";
+    return;
+  }
+  const avgR = Math.round(sumR / litCount);
+  const avgG = Math.round(sumG / litCount);
+  const avgB = Math.round(sumB / litCount);
+  const coverage = Math.min(1, litCount / Math.max(1, totalCount * 0.45));
+  const diffAlpha = (isMilky ? 0.34 : 0.24) * coverage;
+  const rimAlpha = (isMilky ? 0.52 : 0.42) * coverage;
+  const haloAlpha = (isMilky ? 0.38 : 0.28) * coverage;
+
+  if (isMilky) {
+    chassis.style.backgroundImage = `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(226, 230, 244, 0.42) 65%, rgba(196, 202, 222, 0.34) 100%)`;
+  } else {
+    chassis.style.backgroundImage = `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(185, 198, 220, 0.16) 75%, rgba(145, 160, 185, 0.12) 100%)`;
+  }
+  chassis.style.boxShadow =
+    `0 22px 48px rgba(0, 0, 0, 0.52), ` +
+    `0 0 34px rgba(${avgR}, ${avgG}, ${avgB}, ${haloAlpha.toFixed(2)}), ` +
+    `inset 0 0 38px rgba(${avgR}, ${avgG}, ${avgB}, ${rimAlpha.toFixed(2)}), ` +
+    `inset 0 1px 0 rgba(255, 255, 255, 0.58)`;
 }
 
 function renderKeyboard() {
@@ -582,6 +626,9 @@ function renderRgbPreviewFrame(nowMs) {
   }
   rgbPreviewState.pulses = rgbPreviewState.pulses.filter((p) => nowMs - p.t0 < 1600);
 
+  let glowSumR = 0, glowSumG = 0, glowSumB = 0, glowLit = 0;
+  const isTranslucentCase = state.caseColor === "milky" || state.caseColor === "transparent";
+
   for (const [uiIdx, vis] of keycapVisuals.entries()) {
     let r = 0, g = 0, b = 0;
     let intensity = 1;
@@ -817,12 +864,18 @@ function renderRgbPreviewFrame(nowMs) {
         vis.dish.style.boxShadow = `inset 0 -14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha}), inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.35).toFixed(2)})`;
       }
 
-      // Subtle under-keycap RGB bleed onto the case/plate (skips selected keycap so coral selection ring stays crisp)
+      // Subtle under-keycap RGB bleed onto the case/plate (stronger diffusion on Milky & Transparent cases!)
       if (!vis.el.classList.contains("selected") && !vis.el.classList.contains("fn-trigger")) {
-        vis.el.style.boxShadow = `0 2px ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.55).toFixed(2)})`;
+        const bleedSpread = isTranslucentCase ? Math.round(10 + alpha * 14) : Math.round(6 + alpha * 10);
+        const bleedAlpha = isTranslucentCase ? (alpha * 0.78).toFixed(2) : (alpha * 0.55).toFixed(2);
+        vis.el.style.boxShadow = `0 2px ${bleedSpread}px rgba(${lr}, ${lg}, ${lb}, ${bleedAlpha})`;
       } else {
         vis.el.style.boxShadow = "";
       }
+      glowSumR += lr * alpha;
+      glowSumG += lg * alpha;
+      glowSumB += lb * alpha;
+      glowLit += alpha;
     } else {
       vis.led.style.background = "transparent";
       vis.led.style.opacity = "0";
@@ -831,6 +884,7 @@ function renderRgbPreviewFrame(nowMs) {
       vis.el.style.boxShadow = "";
     }
   }
+  updateTranslucentCaseGlow(glowSumR, glowSumG, glowSumB, glowLit, keycapVisuals.size);
 }
 
 function startRgbPreviewLoop() {
@@ -1498,6 +1552,9 @@ function drawMusicSpectrum(bands, peaks) {
 }
 
 function applyLiveMusicColorsToDom(colors) {
+  let glowSumR = 0, glowSumG = 0, glowSumB = 0, glowLit = 0;
+  const isTranslucentCase = state.caseColor === "milky" || state.caseColor === "transparent";
+
   for (const [uiIdx, vis] of keycapVisuals.entries()) {
     const c = colors[uiIdx];
     if (!c) continue;

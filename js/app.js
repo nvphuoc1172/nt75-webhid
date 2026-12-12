@@ -682,6 +682,7 @@ const macroRecHeld = new Set();
 function isDesktopRawKeySupported() {
   return Boolean(
     window.nt75Desktop &&
+      window.nt75Desktop.platform === "linux" &&
       typeof window.nt75Desktop.setRawKeyMode === "function" &&
       typeof window.nt75Desktop.onRawKey === "function"
   );

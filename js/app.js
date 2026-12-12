@@ -689,10 +689,12 @@ function isDesktopRawKeySupported() {
 
 function syncDesktopRawKeyMode() {
   if (!isDesktopRawKeySupported()) return;
+  const activeId = document.activeElement && document.activeElement.id;
+  const inCaptureInput = activeId === "keyCaptureInput" || activeId === "macroKeyCapture";
   const inTester = state.activeTab === "tester";
   const inRecord = macroRecording && state.activeTab === "macros";
-  const active = inTester || inRecord;
-  const preventDefault = inRecord || (inTester && testerState.lockKeys);
+  const active = inTester || inRecord || inCaptureInput;
+  const preventDefault = inRecord || inCaptureInput || (inTester && testerState.lockKeys);
   window.nt75Desktop.setRawKeyMode(active, preventDefault);
 }
 
@@ -1523,20 +1525,16 @@ function wireEvents() {
   });
 
   // Live key capture assigns directly
+  $("keyCaptureInput").addEventListener("focus", () => syncDesktopRawKeyMode());
+  $("keyCaptureInput").addEventListener("blur", () => setTimeout(syncDesktopRawKeyMode, 0));
   $("keyCaptureInput").addEventListener("keydown", (e) => {
     e.preventDefault();
-    const hid = DOM_CODE_TO_HID[e.code];
-    let mods = 0;
-    if (e.ctrlKey) mods |= 0x01;
-    if (e.shiftKey) mods |= 0x02;
-    if (e.altKey) mods |= 0x04;
-    if (e.metaKey) mods |= 0x08;
-    if (hid !== undefined) {
-      state.selectedModifiers = mods;
-      renderModifierChips();
-      $("keyCaptureInput").value = describeKeycode([0x20, mods, hid], state.lang).full;
-      assignSelectedKey([0x20, mods, hid]);
-    }
+    const mods =
+      (e.ctrlKey ? 0x01 : 0) |
+      (e.shiftKey ? 0x02 : 0) |
+      (e.altKey ? 0x04 : 0) |
+      (e.metaKey ? 0x08 : 0);
+    handleSingleKeyCapture(e.code, mods, "dom");
   });
 
   $("btnApplyRawHex").addEventListener("click", () => {
@@ -1620,28 +1618,16 @@ function wireEvents() {
     renderMacroEditor();
   });
 
+  $("macroKeyCapture").addEventListener("focus", () => syncDesktopRawKeyMode());
+  $("macroKeyCapture").addEventListener("blur", () => setTimeout(syncDesktopRawKeyMode, 0));
   $("macroKeyCapture").addEventListener("keydown", (e) => {
     e.preventDefault();
-    const hid = DOM_CODE_TO_HID[e.code];
-    if (hid === undefined) return;
-
-    const delay = getMacroDelay();
-    const activeMacro = state.macros[state.selectedMacroIdx];
     const mods = [];
     if (e.ctrlKey) mods.push(0xe0);
     if (e.shiftKey) mods.push(0xe1);
     if (e.altKey) mods.push(0xe2);
     if (e.metaKey) mods.push(0xe3);
-
-    for (const m of mods) activeMacro.events.push({ code: m, isUp: false, type: 0, delay });
-    activeMacro.events.push({ code: hid, isUp: false, type: 0, delay });
-    activeMacro.events.push({ code: hid, isUp: true, type: 0, delay });
-    for (let i = mods.length - 1; i >= 0; i--) {
-      activeMacro.events.push({ code: mods[i], isUp: true, type: 0, delay });
-    }
-
-    $("macroKeyCapture").value = `${mods.map(hidUsageName).concat(hidUsageName(hid)).join(" + ")}`;
-    renderMacroEditor();
+    handleMacroSingleKeyCapture(e.code, mods, "dom");
   });
 
   $("btnMacroClear").addEventListener("click", () => {
@@ -1908,12 +1894,12 @@ const TG_CODE_TO_LAYER = { F16: 0, F17: 1, F18: 2 };
 let activeHwLayer = 0;
 let tgSwitchBusy = false;
 let lastTgSwitchMs = 0;
+let pendingDomTgLayer = null;
 
 async function handleTgLayerSwitch(targetLayer) {
-  // Strict debounce + in-flight lock prevents duplicate triggers (globalShortcut + DOM keydown
-  // or Linux X11 key-repeat) from hammering 8051 Flash 0xA040 and triggering a watchdog reset!
+  // Strict cooldown + in-flight lock prevents duplicate triggers from hammering 8051 Flash 0xA040
   const now = performance.now();
-  if (tgSwitchBusy || now - lastTgSwitchMs < 280) return;
+  if (tgSwitchBusy || now - lastTgSwitchMs < 420) return;
   lastTgSwitchMs = now;
   tgSwitchBusy = true;
 
@@ -1933,17 +1919,33 @@ async function handleTgLayerSwitch(targetLayer) {
   }
 }
 
-window.addEventListener("keydown", async (e) => {
+// In Browser WebHID (non-Electron), trigger TG switch on physical KeyUp so user's finger
+// has already released the TG key before CMD 0x06 reloads the 8051 keymap matrix.
+window.addEventListener("keydown", (e) => {
+  if (window.nt75Desktop && window.nt75Desktop.isElectron) return;
   const targetLayer = TG_CODE_TO_LAYER[e.code];
   if (targetLayer === undefined) return;
   const tag = e.target && e.target.id;
   if (tag === "keyCaptureInput" || tag === "macroKeyCapture") return;
   e.preventDefault();
-  if (e.repeat) return;
-  await handleTgLayerSwitch(targetLayer);
+  if (!e.repeat) pendingDomTgLayer = targetLayer;
 }, true);
 
-// In Electron Desktop App, globalShortcut forwards F16/F17/F18 even when minimized to System Tray
+window.addEventListener("keyup", async (e) => {
+  if (window.nt75Desktop && window.nt75Desktop.isElectron) return;
+  const targetLayer = TG_CODE_TO_LAYER[e.code];
+  if (targetLayer === undefined) return;
+  const tag = e.target && e.target.id;
+  if (tag === "keyCaptureInput" || tag === "macroKeyCapture") return;
+  e.preventDefault();
+  if (pendingDomTgLayer === targetLayer) {
+    pendingDomTgLayer = null;
+    await handleTgLayerSwitch(targetLayer);
+  }
+}, true);
+
+// In Electron Desktop App, main process delivers authoritative TG0/TG1/TG2 switches
+// (Linux: direct /dev/hidraw physical KeyUp edge; Windows/macOS: debounced globalShortcut)
 if (window.nt75Desktop && typeof window.nt75Desktop.onGlobalTg === "function") {
   window.nt75Desktop.onGlobalTg((targetLayer) => {
     handleTgLayerSwitch(targetLayer);
@@ -2162,50 +2164,134 @@ function processKeyTesterUp(rawCode, rawKey) {
   }
 }
 
-// In Electron Desktop App, receive Chromium-level raw keyDown/keyUp directly from main process
+// Cross-source deduplicator ("hidraw" vs "electron" before-input-event vs "dom"):
+// Drops duplicate deliveries of the SAME physical press/release from a different source within 55ms,
+// while NEVER suppressing fast same-source switch chatter (< 55ms) in Key Tester!
+const lastKeyBySig = new Map(); // `${code}:${isUp ? 1 : 0}` -> { ts, source }
+const rawHeldModCodes = new Set();
+
+function isCrossSourceDuplicate(code, isUp, source) {
+  const sig = `${code}:${isUp ? 1 : 0}`;
+  const now = performance.now();
+  const prev = lastKeyBySig.get(sig);
+  if (prev && prev.source !== source && now - prev.ts < 55) {
+    return true;
+  }
+  lastKeyBySig.set(sig, { ts: now, source });
+  return false;
+}
+
+function getRawHeldModMask() {
+  let mask = 0;
+  if (rawHeldModCodes.has("ControlLeft") || rawHeldModCodes.has("ControlRight")) mask |= 0x01;
+  if (rawHeldModCodes.has("ShiftLeft") || rawHeldModCodes.has("ShiftRight")) mask |= 0x02;
+  if (rawHeldModCodes.has("AltLeft") || rawHeldModCodes.has("AltRight")) mask |= 0x04;
+  if (rawHeldModCodes.has("MetaLeft") || rawHeldModCodes.has("MetaRight")) mask |= 0x08;
+  return mask;
+}
+
+function getRawHeldModHidList() {
+  const list = [];
+  if (rawHeldModCodes.has("ControlLeft") || rawHeldModCodes.has("ControlRight")) list.push(0xe0);
+  if (rawHeldModCodes.has("ShiftLeft") || rawHeldModCodes.has("ShiftRight")) list.push(0xe1);
+  if (rawHeldModCodes.has("AltLeft") || rawHeldModCodes.has("AltRight")) list.push(0xe2);
+  if (rawHeldModCodes.has("MetaLeft") || rawHeldModCodes.has("MetaRight")) list.push(0xe3);
+  return list;
+}
+
+function handleSingleKeyCapture(code, mods, source) {
+  if (!code || isCrossSourceDuplicate(`cap:${code}`, false, source)) return;
+  const hid = DOM_CODE_TO_HID[code];
+  if (hid === undefined) return;
+  state.selectedModifiers = mods;
+  renderModifierChips();
+  $("keyCaptureInput").value = describeKeycode([0x20, mods, hid], state.lang).full;
+  assignSelectedKey([0x20, mods, hid]);
+}
+
+function handleMacroSingleKeyCapture(code, mods, source) {
+  if (!code || isCrossSourceDuplicate(`mcap:${code}`, false, source)) return;
+  const hid = DOM_CODE_TO_HID[code];
+  if (hid === undefined) return;
+  const delay = getMacroDelay();
+  const activeMacro = state.macros[state.selectedMacroIdx];
+  for (const m of mods) activeMacro.events.push({ code: m, isUp: false, type: 0, delay });
+  activeMacro.events.push({ code: hid, isUp: false, type: 0, delay });
+  activeMacro.events.push({ code: hid, isUp: true, type: 0, delay });
+  for (let i = mods.length - 1; i >= 0; i--) {
+    activeMacro.events.push({ code: mods[i], isUp: true, type: 0, delay });
+  }
+  $("macroKeyCapture").value = `${mods.map(hidUsageName).concat(hidUsageName(hid)).join(" + ")}`;
+  renderMacroEditor();
+}
+
+function dispatchCapturedKey(code, key, isUp, isRepeat, source) {
+  const effectiveCode = code || key;
+  if (!effectiveCode) return;
+
+  if (DOM_MOD_CODE_TO_HID[effectiveCode] !== undefined) {
+    if (isUp) rawHeldModCodes.delete(effectiveCode);
+    else rawHeldModCodes.add(effectiveCode);
+  }
+
+  const activeId = document.activeElement && document.activeElement.id;
+  if (!isUp && !isRepeat && activeId === "keyCaptureInput") {
+    handleSingleKeyCapture(effectiveCode, getRawHeldModMask(), source);
+    return;
+  }
+  if (!isUp && !isRepeat && activeId === "macroKeyCapture") {
+    handleMacroSingleKeyCapture(effectiveCode, getRawHeldModHidList(), source);
+    return;
+  }
+
+  if (macroRecording && state.activeTab === "macros") {
+    if (isCrossSourceDuplicate(effectiveCode, isUp, source)) return;
+    processMacroRecordKey(effectiveCode, isUp, isRepeat);
+    return;
+  }
+  if (state.activeTab === "tester") {
+    if (isCrossSourceDuplicate(effectiveCode, isUp, source)) return;
+    if (isUp) processKeyTesterUp(effectiveCode, key);
+    else processKeyTesterDown(effectiveCode, key, isRepeat);
+  }
+}
+
+// In Electron Desktop App, receive direct Linux /dev/hidraw and Chromium before-input-event streams
 if (isDesktopRawKeySupported()) {
   window.nt75Desktop.onRawKey((input) => {
     const isUp = input.type === "keyUp";
-    if (macroRecording && state.activeTab === "macros") {
-      processMacroRecordKey(input.code, isUp, input.isAutoRepeat);
-      return;
-    }
-    if (state.activeTab === "tester") {
-      if (isUp) processKeyTesterUp(input.code, input.key);
-      else processKeyTesterDown(input.code, input.key, input.isAutoRepeat);
-    }
+    const source = input.source || "electron";
+    dispatchCapturedKey(input.code || "", input.key || "", isUp, Boolean(input.isAutoRepeat), source);
   });
 }
 
 window.addEventListener("keydown", (e) => {
   if (macroRecording && state.activeTab === "macros") {
-    if (isDesktopRawKeySupported()) {
-      e.preventDefault();
-      return;
-    }
-    handleMacroRecordEvent(e, false);
+    e.preventDefault();
+    e.stopPropagation();
+    dispatchCapturedKey(e.code, e.key, false, e.repeat, "dom");
     return;
   }
   if (state.activeTab !== "tester") return;
   if (testerState.lockKeys) e.preventDefault();
-  if (isDesktopRawKeySupported()) return;
-  processKeyTesterDown(e.code, e.key, e.repeat);
+  dispatchCapturedKey(e.code, e.key, false, e.repeat, "dom");
 }, true);
 
 window.addEventListener("keyup", (e) => {
   if (macroRecording && state.activeTab === "macros") {
-    if (isDesktopRawKeySupported()) {
-      e.preventDefault();
-      return;
-    }
-    handleMacroRecordEvent(e, true);
+    e.preventDefault();
+    e.stopPropagation();
+    dispatchCapturedKey(e.code, e.key, true, false, "dom");
     return;
   }
   if (state.activeTab !== "tester") return;
   if (testerState.lockKeys) e.preventDefault();
-  if (isDesktopRawKeySupported()) return;
-  processKeyTesterUp(e.code, e.key);
+  dispatchCapturedKey(e.code, e.key, true, false, "dom");
 }, true);
+
+window.addEventListener("blur", () => {
+  rawHeldModCodes.clear();
+});
 
 // Bootstrap
 initDefaults();

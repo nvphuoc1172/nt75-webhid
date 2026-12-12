@@ -25,11 +25,17 @@ async function afterPack(context) {
 DIR=$(dirname "$(readlink -f "$0")")
 BIN="$DIR/${execName}.bin"
 
-# Prevent Fcitx5/IBus XIM under Linux Wayland/XWayland from swallowing keydown events
-# (NT75 Configurator only captures physical USB HID keycodes, ASCII, and raw hex)
-unset GTK_IM_MODULE
-unset QT_IM_MODULE
+# Force GTK3's built-in simple IM context so Fcitx5/IBus/XIM on Ubuntu 24.04 Wayland/XWayland
+# never swallows KeyPress/keydown events (note: unsetting GTK_IM_MODULE is NOT enough because
+# GTK3 falls back to GNOME XSETTINGS Gtk/IMModule=fcitx!)
+export GTK_IM_MODULE=gtk-im-context-simple
+export QT_IM_MODULE=simple
 export XMODIFIERS="@im=none"
+export GLFW_IM_MODULE=none
+export CLUTTER_IM_MODULE=none
+if [ -n "$DISPLAY" ]; then
+  export GDK_BACKEND=x11
+fi
 
 NEED_NO_SANDBOX=0
 if [ -n "$APPIMAGE" ]; then

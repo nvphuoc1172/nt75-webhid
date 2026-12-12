@@ -526,7 +526,9 @@ const rgbPreviewState = {
   lastAutoPulseMs: 0,
   spiralIndex: new Map(), // uiIndex -> normalized [0..1] along true inward spiral
   randomBlink: new Map(), // uiIndex -> { hue, nextMs, activeUntil }
-  rainDrops: [], // { col, row, hue, nextStepMs }
+  rainDrops: [], // { x, y, hue }
+  lastRainSpawnMs: 0,
+  lastRainTickMs: 0,
 };
 
 function buildSpiralOrderMap() {
@@ -638,6 +640,30 @@ function renderRgbPreviewFrame(nowMs) {
     }
   }
   rgbPreviewState.pulses = rgbPreviewState.pulses.filter((p) => nowMs - p.t0 < 1600);
+
+  // Mode 15 (Rain): spawn real random raindrops from random positions on Row 0 (top row)
+  if (mode === 15) {
+    const dt = rgbPreviewState.lastRainTickMs ? Math.min(0.12, (nowMs - rgbPreviewState.lastRainTickMs) / 1000) : 0.033;
+    rgbPreviewState.lastRainTickMs = nowMs;
+    for (const drop of rgbPreviewState.rainDrops) {
+      drop.y += dt * (2.9 * speedMul);
+    }
+    rgbPreviewState.rainDrops = rgbPreviewState.rainDrops.filter((d) => d.y < 7.2);
+    const spawnInterval = Math.max(110, 340 / speedMul);
+    if (nowMs - rgbPreviewState.lastRainSpawnMs >= spawnInterval && rgbPreviewState.rainDrops.length < 9) {
+      rgbPreviewState.lastRainSpawnMs = nowMs;
+      const topKeys = NT75_LAYOUT.filter((k) => k.row === 0);
+      const pick = topKeys[Math.floor(Math.random() * topKeys.length)];
+      const spawnX = pick ? pick.x + pick.w * 0.5 : Math.random() * 15.5;
+      rgbPreviewState.rainDrops.push({
+        x: spawnX,
+        y: -0.2,
+        hue: Math.random() * 360,
+      });
+    }
+  } else {
+    rgbPreviewState.lastRainTickMs = 0;
+  }
 
   let glowSumR = 0, glowSumG = 0, glowSumB = 0, glowLit = 0;
   const isTranslucentCase = state.caseColor === "milky" || state.caseColor === "transparent";
@@ -814,15 +840,17 @@ function renderRgbPreviewFrame(nowMs) {
           }
           break;
         }
-        case 15: { // Rain (Các giọt nháy ngẫu nhiên rơi từ hàng trên xuống dưới, màu ngẫu nhiên ở RGB)
-          const colBucket = Math.round(vis.x * 1.2);
-          const colOffset = ((colBucket * 37) % 19) / 19;
-          const dropPhase = t * 2.8 + colOffset * 7;
-          const dropId = Math.floor(dropPhase / 7);
-          const dropY = (dropPhase % 7) - 0.5;
-          const tail = vis.row <= dropY ? Math.max(0, 1 - (dropY - vis.row) / 1.9) : 0;
-          hue = seededHue(colBucket * 13 + dropId);
-          intensity = 0.05 + 0.95 * tail;
+        case 15: { // Rain (Giọt rơi từ vị trí ngẫu nhiên trên hàng đầu tiên xuống dưới, màu ngẫu nhiên ở RGB)
+          intensity = 0.04;
+          for (const drop of rgbPreviewState.rainDrops) {
+            if (Math.abs(vis.x - drop.x) < 0.85 && vis.row <= drop.y) {
+              const tail = Math.max(0, 1 - (drop.y - vis.row) / 1.85);
+              if (tail > intensity) {
+                intensity = tail;
+                hue = drop.hue;
+              }
+            }
+          }
           break;
         }
         case 16: { // Scan (Quét sáng — tốc độ 1/2, màu ngẫu nhiên mỗi lượt ở RGB)

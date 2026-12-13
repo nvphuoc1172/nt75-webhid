@@ -1,6 +1,6 @@
 # NT75 Keymap Configurator (WebHID Offline & Ghi Trực Tiếp)
 
-Ứng dụng cấu hình bàn phím **Epomaker / Next Time 75 (Single Mode)** mã nguồn mở theo phong cách **usevia.app (VIA)**, chạy trực tiếp trên trình duyệt Chrome/Edge bằng **WebHID API**. Mọi cấu hình đều được **ghi trực tiếp vào bộ nhớ chip `EVision VS11K09A`** — không cần phần mềm chạy nền, không dùng AutoHotkey/`keyd`.
+Ứng dụng cấu hình bàn phím **Epomaker / Next Time 75 (Single Mode)** mã nguồn mở theo phong cách **usevia.app (VIA)**, chạy trực tiếp trên trình duyệt Chrome/Edge bằng **WebHID API**. Mọi cấu hình đều được **ghi trực tiếp vào bộ nhớ chip `EVision VS11K09A`** — `keyd`.
 
 ## Bảo mật & Quyền riêng tư
 - **Không chạy nền, không mở cổng lắng nghe ra mạng ngoài:** Không có background daemon, không có local HTTP/WebSocket API nhận lệnh từ trang web khác, không có CORS mở.
@@ -61,18 +61,3 @@ Tải bản mới nhất tại mục **[Releases](https://github.com/nvphuoc1172
    python3 nt75-music.py
    ```
 
-## Tóm tắt giao thức USB HID (EVision VS11K09A)
-- **VID / PID:** `0x320F` / `0x5055` (có dây) hoặc `0x5001` (2.4GHz)
-- **UsagePage / Usage:** `0xFF1C` / `0x0092` (Interface `MI_01`, Collection 4)
-- **Report ID:** `0x04`, độ dài 64 byte (`[0x04, sumLo, sumHi, cmd, len, addrLo, addrHi, status, payload[56]]`)
-- **Các lệnh chính:**
-  - `0x01` Begin / `0x02` End (chờ 15ms trước khi gửi End)
-  - `0x03` Read Info (34B, `info[5]` = số phím)
-  - `0x05` / `0x06` Read/Write Config 27B (`offset = profile * 0x19`)
-  - `0x07` / `0x08` Read Default / Current Keymap (`addr = 0x0000` Layer 0, `0x0200` Layer 1, `0x0400` Layer 2)
-  - `0x09` Write Keymap (`addr = layer * 0x200`: `0x0000` / `0x0200` / `0x0400`)
-  - `0x0B` Write Per-Key Custom RGB (`addr = group * 0x200`)
-  - `0x12` Stream Live RGB Frame (Audio Wave / Music Reactive — ghi thẳng XRAM LED, không cần Begin/End mỗi khung hình, không ghi mòn Flash)
-  - `0x13` Exit Live RGB Mode (xóa cờ live RGB trên chip và khôi phục ngay hiệu ứng RGB đã lưu)
-  - `0x14` / `0x15` Read/Write Onboard Hardware Macros (`0xAA 0x55` header + offset table + 4B events)
-  - `0x1B` Read Hardware LED Index Lookup Table

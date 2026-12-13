@@ -114,6 +114,7 @@ const state = {
   selectedTarget: "key", // "key" | "knob"
   selectedKnobAction: "ccw", // "ccw" | "press" | "cw"
   caseColor: localStorage.getItem("nt75_case_color") || "milky",
+  macroViewMode: localStorage.getItem("nt75_macro_view") || "vial", // "vial" | "chips"
   selectedModifiers: 0,
   selectedMacroIdx: 0,
   lightSubTab: "effects",
@@ -1402,7 +1403,9 @@ function createMacroStepChip(activeMacro, ev, stepIdx) {
     const idx = activeMacro.events.indexOf(ev);
     if (idx !== -1) activeMacro.events.splice(idx, 1);
     else activeMacro.events.splice(stepIdx, 1);
+    activeMacro.actions = decompileEventsToMacroActions(activeMacro.events);
     renderMacroEditor();
+    renderMacroKeyTiles();
   });
   return chip;
 }
@@ -1653,8 +1656,34 @@ function renderMacroEditor() {
   });
 
   const stepList = $("macroStepList");
+  const isChipsView = state.macroViewMode === "chips";
+  stepList.classList.toggle("chips-view", isChipsView);
+  const addBtn = $("btnMacroAddAction");
+  if (addBtn) addBtn.style.display = isChipsView ? "none" : "inline-flex";
+  const viewToggle = $("macroViewToggle");
+  if (viewToggle) {
+    viewToggle.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mview === state.macroViewMode);
+    });
+  }
+
   stepList.innerHTML = "";
   const activeMacro = state.macros[state.selectedMacroIdx];
+  if (isChipsView) {
+    if (!activeMacro || activeMacro.events.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.style.fontSize = "12px";
+      empty.textContent = t("macroEmpty");
+      stepList.appendChild(empty);
+      return;
+    }
+    activeMacro.events.forEach((ev, stepIdx) => {
+      stepList.appendChild(createMacroStepChip(activeMacro, ev, stepIdx));
+    });
+    return;
+  }
+
   const actions = ensureMacroActions(activeMacro);
   if (!activeMacro || actions.length === 0) {
     const empty = document.createElement("span");
@@ -2450,6 +2479,27 @@ function wireEvents() {
   // Onboard Hardware Macro Editor (CMD 0x15)
   $("macroSubTabs").querySelectorAll(".chip").forEach((btn) => {
     btn.addEventListener("click", () => switchMacroSubTab(btn.dataset.msub));
+  });
+  $("macroViewToggle").querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.mview === "chips" ? "chips" : "vial";
+      if (state.macroViewMode === mode) return;
+      const activeMacro = state.macros[state.selectedMacroIdx];
+      if (activeMacro) {
+        if (mode === "chips") {
+          syncMacroEventsFromActions(activeMacro);
+        } else {
+          activeMacro.actions = decompileEventsToMacroActions(activeMacro.events);
+        }
+      }
+      listeningMacroAction = null;
+      syncDesktopRawKeyMode();
+      state.macroViewMode = mode;
+      try {
+        localStorage.setItem("nt75_macro_view", mode);
+      } catch (_) {}
+      renderMacroEditor();
+    });
   });
   $("macroDelayInput").addEventListener("input", (e) => {
     $("macroDelayCapture").value = e.target.value;

@@ -1084,6 +1084,36 @@ input[type="range"] {
 }
 
 /* ==================== VIAL-STYLE MACRO ACTION EDITOR ==================== */
+.macro-view-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-input);
+}
+
+.macro-view-toggle button {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.macro-view-toggle button:hover {
+  color: var(--text);
+}
+
+.macro-view-toggle button.active {
+  background: var(--via-accent);
+  color: #fff;
+}
+
 .macro-action-list {
   display: flex;
   flex-direction: column;
@@ -1095,6 +1125,14 @@ input[type="range"] {
   background: var(--bg-input);
   border-radius: 7px;
   border: 1px solid var(--border);
+}
+
+.macro-action-list.chips-view {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .macro-row {

@@ -1308,21 +1308,24 @@ const MACRO_KEY_OPTIONS = [
 
 function compileMacroActionsToEvents(actions) {
   const out = [];
+  const defaultDelay = getMacroDelay();
   for (const act of actions || []) {
     if (!act) continue;
+    const stepDelay = Math.max(1, Math.min(65535, Number(act.delay) || defaultDelay));
     if (act.kind === "text") {
-      const evs = textToMacroEvents(act.text || "", 20);
+      const evs = textToMacroEvents(act.text || "", stepDelay);
       out.push(...evs);
     } else if (act.kind === "tap") {
       const code = (act.code ?? 0x04) & 0xff;
-      out.push({ code, isUp: false, type: 0, delay: 20 });
-      out.push({ code, isUp: true, type: 0, delay: 20 });
+      const holdMs = Math.max(1, Math.min(65535, Number(act.holdMs) || stepDelay));
+      out.push({ code, isUp: false, type: 0, delay: holdMs });
+      out.push({ code, isUp: true, type: 0, delay: stepDelay });
     } else if (act.kind === "down") {
       const code = (act.code ?? 0x04) & 0xff;
-      out.push({ code, isUp: false, type: 0, delay: 20 });
+      out.push({ code, isUp: false, type: 0, delay: stepDelay });
     } else if (act.kind === "up") {
       const code = (act.code ?? 0x04) & 0xff;
-      out.push({ code, isUp: true, type: 0, delay: 20 });
+      out.push({ code, isUp: true, type: 0, delay: stepDelay });
     } else if (act.kind === "delay") {
       const ms = Math.max(1, Math.min(65535, Number(act.ms) || 50));
       if (out.length > 0) {
@@ -1341,6 +1344,7 @@ function decompileEventsToMacroActions(events) {
     const cur = evs[i];
     const next = evs[i + 1];
     // Collapse short Down+Up pair of the same key into a clean Vial "Tap" row
+    // while preserving exact holdMs and trailing delay (lossless round-trip!)
     if (
       cur &&
       next &&
@@ -1349,17 +1353,29 @@ function decompileEventsToMacroActions(events) {
       cur.code === next.code &&
       (cur.delay || 20) <= 45
     ) {
-      actions.push({ kind: "tap", code: cur.code & 0xff });
-      const afterDelay = next.delay || 0;
-      if (i + 2 < evs.length && afterDelay > 35) {
+      const holdMs = Math.max(1, Math.min(65535, Number(cur.delay) || 20));
+      const afterDelay = Math.max(1, Math.min(65535, Number(next.delay) || 20));
+      const hasExplicitDelay = i + 2 < evs.length && afterDelay > 35;
+      actions.push({
+        kind: "tap",
+        code: cur.code & 0xff,
+        holdMs,
+        ...(hasExplicitDelay ? {} : { delay: afterDelay }),
+      });
+      if (hasExplicitDelay) {
         actions.push({ kind: "delay", ms: afterDelay });
       }
       i += 2;
       continue;
     }
-    actions.push({ kind: cur.isUp ? "up" : "down", code: cur.code & 0xff });
-    const d = cur.delay || 0;
-    if (i + 1 < evs.length && d > 35) {
+    const d = Math.max(1, Math.min(65535, Number(cur.delay) || 20));
+    const hasExplicitDelay = i + 1 < evs.length && d > 35;
+    actions.push({
+      kind: cur.isUp ? "up" : "down",
+      code: cur.code & 0xff,
+      ...(hasExplicitDelay ? {} : { delay: d }),
+    });
+    if (hasExplicitDelay) {
       actions.push({ kind: "delay", ms: d });
     }
     i += 1;
@@ -2603,7 +2619,8 @@ function wireEvents() {
   $("btnMacroAddAction").addEventListener("click", () => {
     const activeMacro = state.macros[state.selectedMacroIdx];
     const acts = ensureMacroActions(activeMacro);
-    acts.push({ kind: "tap", code: 0x04 });
+    const delay = getMacroDelay();
+    acts.push({ kind: "tap", code: 0x04, holdMs: delay, delay });
     syncMacroEventsFromActions(activeMacro);
     renderMacroEditor();
     renderMacroKeyTiles();
@@ -2616,7 +2633,7 @@ function wireEvents() {
     if (!txt) return;
     const activeMacro = state.macros[state.selectedMacroIdx];
     const acts = ensureMacroActions(activeMacro);
-    acts.push({ kind: "text", text: txt });
+    acts.push({ kind: "text", text: txt, delay: getMacroDelay() });
     syncMacroEventsFromActions(activeMacro);
     $("macroTextInput").value = "";
     renderMacroEditor();
@@ -3291,10 +3308,11 @@ function handleMacroSingleKeyCapture(code, mods, source) {
   if (hid === undefined) return;
   const activeMacro = state.macros[state.selectedMacroIdx];
   const acts = ensureMacroActions(activeMacro);
-  for (const m of mods) acts.push({ kind: "down", code: m });
-  acts.push({ kind: "tap", code: hid });
+  const delay = getMacroDelay();
+  for (const m of mods) acts.push({ kind: "down", code: m, delay });
+  acts.push({ kind: "tap", code: hid, holdMs: delay, delay });
   for (let i = mods.length - 1; i >= 0; i--) {
-    acts.push({ kind: "up", code: mods[i] });
+    acts.push({ kind: "up", code: mods[i], delay });
   }
   syncMacroEventsFromActions(activeMacro);
   $("macroKeyCapture").value = `${mods.map(hidUsageName).concat(hidUsageName(hid)).join(" + ")}`;

@@ -282,12 +282,18 @@ button, input, select {
 
 /* ==================== UPPER KEYBOARD STAGE (VIA STYLE) ==================== */
 .via-stage {
-  background: radial-gradient(ellipse at 50% 0%, #23232b 0%, var(--bg-stage) 65%);
-  border-bottom: 1px solid var(--border);
+  position: relative;
+  background:
+    radial-gradient(ellipse at 50% 55%, rgba(36, 38, 56, 0.52) 0%, rgba(15, 16, 24, 0.78) 68%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(0, 0, 0, 0.16) 100%);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding: 14px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow: hidden;
 }
 
 .stage-bar {
@@ -394,9 +400,10 @@ button, input, select {
 
 .keyboard-chassis {
   position: relative;
+  z-index: 1;
   width: calc(16.25 * var(--key-unit) + 32px);
   height: calc(6 * var(--key-unit) + 32px);
-  margin: 0 auto;
+  margin: 14px auto 18px;
   padding: 16px;
   border-radius: 14px;
   background: linear-gradient(180deg, #e5e7f0 0%, #cfd3e2 100%);
@@ -406,6 +413,54 @@ button, input, select {
     inset 0 1px 0 rgba(255, 255, 255, 0.85),
     inset 0 0 18px rgba(255, 255, 255, 0.35);
   transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  --side-r: 0;
+  --side-g: 153;
+  --side-b: 255;
+  --side-a: 0;
+}
+
+/* Outer Side LED underglow cast onto the frosted transparent stage background */
+.keyboard-chassis::before {
+  content: "";
+  position: absolute;
+  inset: -12px;
+  border-radius: 24px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: var(--side-a);
+  box-shadow:
+    0 0 28px 6px rgba(var(--side-r), var(--side-g), var(--side-b), 0.42),
+    0 0 54px 10px rgba(var(--side-r), var(--side-g), var(--side-b), 0.18);
+  transition: opacity 0.16s ease;
+}
+
+/* Crisp Side LED border rim only (no tint over keycaps!) */
+.keyboard-chassis::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 15px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--side-a);
+  box-shadow:
+    0 0 0 2px rgba(var(--side-r), var(--side-g), var(--side-b), 0.85),
+    0 0 16px rgba(var(--side-r), var(--side-g), var(--side-b), 0.45);
+  transition: opacity 0.16s ease;
+}
+
+.keyboard-chassis[data-case="milky"]::after {
+  box-shadow:
+    0 0 0 2.5px rgba(var(--side-r), var(--side-g), var(--side-b), 0.92),
+    0 0 22px rgba(var(--side-r), var(--side-g), var(--side-b), 0.58),
+    inset 0 0 14px rgba(var(--side-r), var(--side-g), var(--side-b), 0.42);
+}
+
+.keyboard-chassis[data-case="transparent"]::after {
+  box-shadow:
+    0 0 0 2px rgba(var(--side-r), var(--side-g), var(--side-b), 0.88),
+    0 0 18px rgba(var(--side-r), var(--side-g), var(--side-b), 0.5),
+    inset 0 0 10px rgba(var(--side-r), var(--side-g), var(--side-b), 0.3);
 }
 
 /* 6 Official NT75 Case Color Variants (default: Milky / Frosted) */

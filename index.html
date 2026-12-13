@@ -293,6 +293,7 @@
       <aside class="via-sidebar" id="lightSubTabs">
         <button class="sidebar-item active" data-sub="effects" data-i18n="sideLightEffects">Hiệu ứng RGB</button>
         <button class="sidebar-item" data-sub="perkey" data-i18n="sideLightPerKey">Tô màu từng phím</button>
+        <button class="sidebar-item" data-sub="sideled" data-i18n="sideLightEdge">✨ LED viền</button>
         <button class="sidebar-item" data-sub="music" data-i18n="sideLightMusic">🎵 Nháy theo nhạc</button>
       </aside>
 
@@ -355,6 +356,52 @@
               <button id="btnFillAllRgb" class="btn btn-sm" data-i18n="customRgbFillAll">Tô toàn bộ</button>
               <button id="btnClearAllRgb" class="btn btn-sm" data-i18n="customRgbClearAll">Tắt toàn bộ</button>
               <button id="btnFlashCustomRgb" class="btn btn-sm btn-primary" style="margin-left:auto;" data-i18n="customRgbFlashBtn">Lưu màu từng phím xuống phím</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="light-pane-sideled" style="display:none; flex-direction:column; gap:10px;">
+          <div class="card">
+            <h3 data-i18n="sideLedTitle">Tùy chỉnh LED viền (Side / Edge LED — Mode 17)</h3>
+            <p class="muted" data-i18n="sideLedHint">Tính năng mở rộng không có trong app gốc: chỉnh riêng màu sắc, độ sáng, tốc độ và chế độ đa sắc cho dải LED viền của NT75.</p>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="sideLedBrightnessVal" style="color:var(--via-accent)">4 / 4</strong></label>
+            <input id="sideLedBrightness" type="range" min="0" max="4" value="4" />
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="lightSpeedLabel">Tốc độ hiệu ứng:</span> <strong id="sideLedSpeedVal" style="color:var(--via-accent)">2 / 4</strong></label>
+            <input id="sideLedSpeed" type="range" min="0" max="4" value="2" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="sideLedMultiColor">Chế độ Đa sắc LED viền (Rainbow)</label>
+            <input id="sideLedMultiColor" type="checkbox" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="sideLedFxLabel">Kiểu hiệu ứng phụ (ZZCC Mode):</label>
+            <select id="sideLedZzccMode" style="min-width:200px;">
+              <option value="0">0 — Mặc định (Default)</option>
+              <option value="1">1 — Mode 1</option>
+              <option value="2">2 — Mode 2</option>
+              <option value="3">3 — Mode 3</option>
+              <option value="4">4 — Mode 4</option>
+              <option value="5">5 — Tắt / Mode 5</option>
+            </select>
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="sideLedColorLabel">Màu LED viền (RGB):</h3>
+            <div id="sideLedSwatches" class="swatches"></div>
+            <div class="rgb-row">
+              <input id="sideLedColorPicker" type="color" value="#0099ff" />
+              <label>R <input id="sideLedR" type="number" min="0" max="255" value="0" /></label>
+              <label>G <input id="sideLedG" type="number" min="0" max="255" value="153" /></label>
+              <label>B <input id="sideLedB" type="number" min="0" max="255" value="255" /></label>
+              <button id="btnApplySideLed" class="btn btn-primary" style="margin-left:auto;" data-i18n="sideLedApplyBtn">Lưu LED viền xuống phím</button>
             </div>
           </div>
         </div>

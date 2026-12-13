@@ -124,6 +124,15 @@ const state = {
   layers: { 0: {}, 1: {}, 2: {} },
   savedLayers: { 0: {}, 1: {}, 2: {} },
   trnsKeys: new Set(),
+  sideLed: {
+    brightness: 4,
+    speed: 2,
+    multiColor: 0,
+    red: 0,
+    green: 153,
+    blue: 255,
+    zzccLedMode: 0,
+  },
   perKeyColors: {},
 
   macros: Array.from({ length: 8 }, (_, idx) => ({
@@ -389,7 +398,7 @@ function renderKeyboard() {
   const unit = 54;
   const gap = 4;
   const pad = 16;
-  const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 17;
+  const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 20;
 
   for (const k of NT75_LAYOUT) {
     const el = document.createElement("div");
@@ -465,7 +474,7 @@ function renderKeyboard() {
     let ledCssColor = "transparent";
     if (state.config.ledModeHw === 21 || state.config.brightness === 0) {
       ledCssColor = "transparent";
-    } else if (state.config.ledModeHw === 17) {
+    } else if (state.config.ledModeHw === 20) {
       const c = state.perKeyColors[k.uiIndex] || { r: 0, g: 0, b: 0 };
       ledCssColor = c.r + c.g + c.b > 6 ? `rgb(${c.r}, ${c.g}, ${c.b})` : "transparent";
       if (isPerKeyMode && c.r + c.g + c.b > 20) {
@@ -496,7 +505,7 @@ function renderKeyboard() {
         triggerRgbReactivePulse(k.uiIndex);
       }
       if (state.activeTab === "tester") return;
-      if (state.activeTab === "backlight" && state.config.ledModeHw === 17) {
+      if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         state.perKeyColors[k.uiIndex] = {
           r: state.config.red,
           g: state.config.green,
@@ -625,7 +634,34 @@ function triggerRgbReactivePulse(uiIdx) {
   if (rgbPreviewState.pulses.length > 10) rgbPreviewState.pulses.shift();
 }
 
+function applySideLedPreview(nowMs = performance.now()) {
+  const chassis = $("keyboardChassis");
+  if (!chassis) return;
+  const s = state.sideLed;
+  const muted = state.activeTab === "tester";
+  const isOff = muted || !s || s.brightness === 0 || s.zzccLedMode === 5;
+  if (isOff) {
+    chassis.style.setProperty("--side-a", "0");
+    return;
+  }
+
+  let r = s.red;
+  let g = s.green;
+  let b = s.blue;
+  if (s.multiColor) {
+    const speedMul = 0.45 + (Number(s.speed) || 2) * 0.45;
+    const hue = ((nowMs / 1000) * 65 * speedMul) % 360;
+    [r, g, b] = hslToRgbTuple(hue, 0.96, 0.56);
+  }
+  const alpha = Math.max(0.22, Math.min(1, (Number(s.brightness) || 4) / 4));
+  chassis.style.setProperty("--side-r", String(r | 0));
+  chassis.style.setProperty("--side-g", String(g | 0));
+  chassis.style.setProperty("--side-b", String(b | 0));
+  chassis.style.setProperty("--side-a", alpha.toFixed(2));
+}
+
 function renderRgbPreviewFrame(nowMs) {
+  applySideLedPreview(nowMs);
   if (musicEngine.running || keycapVisuals.size === 0) return;
 
   // Mute virtual RGB LEDs & case glow in Key Tester so Tested/Pressed/Chatter colors are 100% clear
@@ -648,7 +684,7 @@ function renderRgbPreviewFrame(nowMs) {
   const dir = c.direction === 1 ? -1 : 1;
   const t = (nowMs / 1000) * speedMul;
   const useMulti = Boolean(c.multiColor) || mode === 4 || mode === 18;
-  const isPerKeyPainter = state.activeTab === "backlight" && mode === 17;
+  const isPerKeyPainter = state.activeTab === "backlight" && mode === 20;
 
   // Periodic gentle demo pulse for modes 8 (Ripples) & 9 (Traverse);
   // Mode 7 (Reaction) reacts directly to real typing on the keyboard!
@@ -696,7 +732,7 @@ function renderRgbPreviewFrame(nowMs) {
 
     if (brightScale === 0) {
       intensity = 0;
-    } else if (mode === 17) {
+    } else if (mode === 20) {
       const pc = state.perKeyColors[uiIdx] || { r: 0, g: 0, b: 0 };
       r = pc.r; g = pc.g; b = pc.b;
       intensity = (r + g + b) > 6 ? brightScale : 0;
@@ -823,16 +859,17 @@ function renderRgbPreviewFrame(nowMs) {
           intensity = 0.1 + 0.9 * ring;
           break;
         }
-        case 14: { // Cartoon Vortex (4 pha quanh phím I: x≈9.0, row=2)
-          // Total cycle = 9.0s (scaled by speedMul):
+        case 14: { // Cartoon Vortex (4 pha quanh phím I: x≈9.0, row=2 — tốc độ 1.5x, đĩa đặc bán kính 2)
+          // Total cycle = 9.0s at 1.5x speed (scaled by speedMul):
           //   0.0..1.6: 2 sóng từ góc trái trên (0,0) & phải dưới (16,5) hội tụ về phím I (9,2)
-          //   1.6..5.6: xoay 5 vòng bán kính 3 quanh phím I
+          //   1.6..5.6: xoay 5 vòng quanh phím I với đĩa đặc màu bán kính 2 (không khoét rỗng)
           //   5.6..6.6: nháy tắt nhẹ
           //   6.6..9.0: tỏa ra 2 bên trái & phải
           const ix = 9.0, iy = 2.0;
           const cycleLen = 9.0;
-          const cIdx = Math.floor(t / cycleLen);
-          const ct = t % cycleLen;
+          const t14 = t * 1.5;
+          const cIdx = Math.floor(t14 / cycleLen);
+          const ct = t14 % cycleLen;
           hue = seededHue(cIdx * 7 + Math.floor(ct));
           const di = Math.hypot(vis.x - ix, (vis.row - iy) * 1.15);
 
@@ -842,18 +879,21 @@ function renderRgbPreviewFrame(nowMs) {
             const bx = 16.0 - p * (16.0 - ix), by = 5.0 - p * (5.0 - iy);
             const da = Math.hypot(vis.x - ax, (vis.row - ay) * 1.15);
             const db = Math.hypot(vis.x - bx, (vis.row - by) * 1.15);
-            intensity = Math.max(0.05, 1 - Math.min(da, db) / 2.3);
+            intensity = Math.max(0.05, 1 - Math.min(da, db) / 2.2);
           } else if (ct < 5.6) {
             const spinP = (ct - 1.6) / 4.0; // 0..1 -> 5 full rotations (10*PI)
             const ang = spinP * 5 * Math.PI * 2;
-            const sx = ix + Math.cos(ang) * 3.0;
-            const sy = iy + Math.sin(ang) * 2.2;
+            const rSpin = 2.0;
+            const sx = ix + Math.cos(ang) * rSpin;
+            const sy = iy + (Math.sin(ang) * rSpin) / 1.15;
             const ds = Math.hypot(vis.x - sx, (vis.row - sy) * 1.15);
-            const ringHalo = Math.max(0, 1 - Math.abs(di - 2.8) / 1.4) * 0.35;
-            intensity = Math.max(ringHalo, Math.max(0, 1 - ds / 2.0));
+            // Solid filled interior disc (radius 2) + bright rotating highlight along the rim
+            const solidDisc = di <= rSpin ? 0.78 : Math.max(0, 1 - (di - rSpin) / 0.85) * 0.45;
+            const headGlow = Math.max(0, 1 - ds / 1.6);
+            intensity = Math.max(solidDisc, headGlow);
           } else if (ct < 6.6) {
-            const blink = Math.sin(((ct - 5.6) / 1.0) * Math.PI * 3) > 0 ? 0.55 : 0.04;
-            intensity = di < 3.4 ? blink : 0.03;
+            const blink = Math.sin(((ct - 5.6) / 1.0) * Math.PI * 3) > 0 ? 0.7 : 0.04;
+            intensity = di <= 2.2 ? blink : 0.03;
           } else {
             const spread = ((ct - 6.6) / 2.4) * 10.5;
             const dSide = Math.abs(Math.abs(vis.x - ix) - spread);
@@ -955,11 +995,16 @@ function startRgbPreviewLoop() {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
     if (document.hidden || musicEngine.running || state.activeTab === "tester") return;
     const mode = Number(state.config.ledModeHw) || 0;
-    // Skip animation loop cost on purely static modes (6=Static, 17=Per-Key Custom RGB, 21=Off)
-    if (mode === 6 || mode === 17 || mode === 21 || state.config.brightness === 0) return;
+    const sideAnimated = Boolean(state.sideLed && state.sideLed.multiColor && state.sideLed.brightness > 0 && state.sideLed.zzccLedMode !== 5 && state.activeTab !== "tester");
+    // Skip animation loop cost on purely static modes unless Side LED Rainbow is animating
+    if ((mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) && !sideAnimated) return;
     if (nowMs - rgbPreviewState.lastFrameMs < 33) return; // ~30 FPS smooth & low CPU
     rgbPreviewState.lastFrameMs = nowMs;
-    renderRgbPreviewFrame(nowMs);
+    if (mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) {
+      applySideLedPreview(nowMs);
+    } else {
+      renderRgbPreviewFrame(nowMs);
+    }
   };
   rgbPreviewState.rafId = requestAnimationFrame(tick);
 }
@@ -1754,6 +1799,41 @@ function renderColorSwatches() {
       box.appendChild(sw);
     }
   }
+  const sideBox = $("sideLedSwatches");
+  if (sideBox) {
+    sideBox.innerHTML = "";
+    for (const hex of COLOR_PRESETS) {
+      const sw = document.createElement("button");
+      sw.className = "swatch";
+      sw.style.background = hex;
+      sw.title = hex;
+      sw.addEventListener("click", () => {
+        const clean = hex.replace("#", "");
+        state.sideLed.red = parseInt(clean.slice(0, 2), 16);
+        state.sideLed.green = parseInt(clean.slice(2, 4), 16);
+        state.sideLed.blue = parseInt(clean.slice(4, 6), 16);
+        state.sideLed.multiColor = 0;
+        syncSideLedControls();
+      });
+      sideBox.appendChild(sw);
+    }
+  }
+}
+
+function syncSideLedControls() {
+  const s = state.sideLed;
+  if (!$("sideLedBrightness")) return;
+  $("sideLedBrightness").value = String(s.brightness);
+  $("sideLedBrightnessVal").textContent = `${s.brightness} / 4`;
+  $("sideLedSpeed").value = String(s.speed);
+  $("sideLedSpeedVal").textContent = `${s.speed} / 4`;
+  $("sideLedMultiColor").checked = Boolean(s.multiColor);
+  $("sideLedZzccMode").value = String(s.zzccLedMode || 0);
+  $("sideLedR").value = String(s.red);
+  $("sideLedG").value = String(s.green);
+  $("sideLedB").value = String(s.blue);
+  $("sideLedColorPicker").value = rgbToHex(s.red, s.green, s.blue);
+  applySideLedPreview();
 }
 
 function rgbToHex(r, g, b) {
@@ -1771,8 +1851,8 @@ function setRgbFromHex(hex) {
 function syncConfigControls() {
   const c = state.config;
   const modeMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
-  const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 17 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
-  const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 17);
+  const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
+  const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20);
   const lockSpeed = Boolean(modeMeta && modeMeta.supportsSpeed === false);
   const lockDir = Boolean(modeMeta && modeMeta.supportsDir === false);
 
@@ -2289,10 +2369,13 @@ function switchLightSubTab(sub) {
   });
   $("light-pane-effects").style.display = sub === "effects" ? "flex" : "none";
   $("light-pane-perkey").style.display = sub === "perkey" ? "flex" : "none";
+  $("light-pane-sideled").style.display = sub === "sideled" ? "flex" : "none";
   $("light-pane-music").style.display = sub === "music" ? "flex" : "none";
   if (sub === "perkey") {
-    state.config.ledModeHw = 17;
+    state.config.ledModeHw = 20;
     syncConfigControls();
+  } else if (sub === "sideled") {
+    syncSideLedControls();
   }
   if (!musicEngine.running) renderKeyboard();
 }
@@ -2596,7 +2679,7 @@ function wireEvents() {
     syncConfigControls();
     if (val === 29) {
       switchLightSubTab("music");
-    } else if (val === 17) {
+    } else if (val === 20) {
       if (musicEngine.running) stopMusicMode(false);
       switchLightSubTab("perkey");
     } else {
@@ -2637,7 +2720,7 @@ function wireEvents() {
   }
   $("customGroupSelect").addEventListener("change", (e) => { state.config.customGroup = Number(e.target.value); });
   $("btnFillAllRgb").addEventListener("click", () => {
-    state.config.ledModeHw = 17;
+    state.config.ledModeHw = 20;
     for (let i = 0; i < TOTAL_UI_SLOTS; i++) {
       state.perKeyColors[i] = { r: state.config.red, g: state.config.green, b: state.config.blue };
     }
@@ -2645,7 +2728,7 @@ function wireEvents() {
     renderKeyboard();
   });
   $("btnClearAllRgb").addEventListener("click", () => {
-    state.config.ledModeHw = 17;
+    state.config.ledModeHw = 20;
     for (let i = 0; i < TOTAL_UI_SLOTS; i++) state.perKeyColors[i] = { r: 0, g: 0, b: 0 };
     syncConfigControls();
     renderKeyboard();
@@ -2664,11 +2747,71 @@ function wireEvents() {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     try {
-      state.config.ledModeHw = 17;
+      state.config.ledModeHw = 20;
       syncConfigControls();
       await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
       await dev.writeConfig(state.config);
       showToast(t("msgSavedCustomRgb"));
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Side LED (Edge LED — Mode 17) controls
+  $("sideLedBrightness").addEventListener("input", (e) => {
+    state.sideLed.brightness = Number(e.target.value);
+    $("sideLedBrightnessVal").textContent = `${state.sideLed.brightness} / 4`;
+    applySideLedPreview();
+  });
+  $("sideLedSpeed").addEventListener("input", (e) => {
+    state.sideLed.speed = Number(e.target.value);
+    $("sideLedSpeedVal").textContent = `${state.sideLed.speed} / 4`;
+    applySideLedPreview();
+  });
+  $("sideLedMultiColor").addEventListener("change", (e) => {
+    state.sideLed.multiColor = e.target.checked ? 1 : 0;
+    applySideLedPreview();
+  });
+  $("sideLedZzccMode").addEventListener("change", (e) => {
+    state.sideLed.zzccLedMode = Number(e.target.value) || 0;
+    applySideLedPreview();
+  });
+  $("sideLedColorPicker").addEventListener("input", (e) => {
+    const clean = e.target.value.replace("#", "");
+    if (clean.length === 6) {
+      state.sideLed.red = parseInt(clean.slice(0, 2), 16);
+      state.sideLed.green = parseInt(clean.slice(2, 4), 16);
+      state.sideLed.blue = parseInt(clean.slice(4, 6), 16);
+      state.sideLed.multiColor = 0;
+      syncSideLedControls();
+    }
+  });
+  for (const [id, ch] of [["sideLedR", "red"], ["sideLedG", "green"], ["sideLedB", "blue"]]) {
+    $(id).addEventListener("input", (e) => {
+      state.sideLed[ch] = Math.max(0, Math.min(255, Number(e.target.value) || 0));
+      state.sideLed.multiColor = 0;
+      $("sideLedColorPicker").value = rgbToHex(state.sideLed.red, state.sideLed.green, state.sideLed.blue);
+      $("sideLedMultiColor").checked = false;
+      applySideLedPreview();
+    });
+  }
+  $("btnApplySideLed").addEventListener("click", async () => {
+    if (!dev.connected) return showToast(t("msgNeedConnect"), true);
+    if (musicEngine.running) await stopMusicMode(false);
+    try {
+      const sideCfg = {
+        ...state.config,
+        ledModeHw: 17,
+        brightness: state.sideLed.brightness,
+        speed: state.sideLed.speed,
+        multiColor: state.sideLed.multiColor,
+        red: state.sideLed.red,
+        green: state.sideLed.green,
+        blue: state.sideLed.blue,
+        zzccLedMode: state.sideLed.zzccLedMode,
+      };
+      await dev.writeConfig(sideCfg);
+      showToast(t("msgSavedSideLed"));
     } catch (err) {
       showToast(err.message, true);
     }
@@ -2767,7 +2910,7 @@ function wireEvents() {
       if (state.macros.some((m) => m.events.length > 0)) {
         await dev.writeMacros(state.macros);
       }
-      if (state.config.ledModeHw === 17) {
+      if (state.config.ledModeHw === 20) {
         await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
       }
       await dev.writeConfig(state.config);

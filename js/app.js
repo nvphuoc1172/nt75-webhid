@@ -106,7 +106,7 @@ const MOD_UI_KEYS = new Set([
 ]);
 
 const state = {
-  lang: "vi",
+  lang: localStorage.getItem("nt75_lang") === "en" ? "en" : "vi",
   activeTab: "keymap",
   profileIndex: 0,
   activeLayer: 0,
@@ -2310,8 +2310,16 @@ function switchSysSubTab(sub) {
 function wireEvents() {
   if (!("hid" in navigator)) $("webhidWarning").style.display = "block";
 
-  $("langVi").addEventListener("click", () => { state.lang = "vi"; applyLanguage(); });
-  $("langEn").addEventListener("click", () => { state.lang = "en"; applyLanguage(); });
+  $("langVi").addEventListener("click", () => {
+    state.lang = "vi";
+    try { localStorage.setItem("nt75_lang", "vi"); } catch (_) {}
+    applyLanguage();
+  });
+  $("langEn").addEventListener("click", () => {
+    state.lang = "en";
+    try { localStorage.setItem("nt75_lang", "en"); } catch (_) {}
+    applyLanguage();
+  });
 
   // Connection
   $("btnConnect").addEventListener("click", async () => {

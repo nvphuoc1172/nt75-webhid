@@ -1247,9 +1247,92 @@ function syncDesktopRawKeyMode() {
   const inCaptureInput = activeId === "keyCaptureInput" || activeId === "macroKeyCapture";
   const inTester = state.activeTab === "tester";
   const inRecord = macroRecording && state.activeTab === "macros";
-  const active = inTester || inRecord || inCaptureInput;
-  const preventDefault = inRecord || inCaptureInput || (inTester && testerState.lockKeys);
+  const inRowCapture = Boolean(listeningMacroAction && state.activeTab === "macros");
+  const active = inTester || inRecord || inCaptureInput || inRowCapture;
+  const preventDefault = inRecord || inCaptureInput || inRowCapture || (inTester && testerState.lockKeys);
   window.nt75Desktop.setRawKeyMode(active, preventDefault);
+}
+
+let listeningMacroAction = null; // { macroIdx, actionIdx }
+
+const MACRO_KEY_OPTIONS = [
+  ...Object.entries(MOD_USAGE_NAMES).map(([code, label]) => ({ code: Number(code), label })),
+  ...STANDARD_KEYS.filter((k) => k.code > 0).map((k) => ({ code: k.code, label: k.label })),
+];
+
+function compileMacroActionsToEvents(actions) {
+  const out = [];
+  for (const act of actions || []) {
+    if (!act) continue;
+    if (act.kind === "text") {
+      const evs = textToMacroEvents(act.text || "", 20);
+      out.push(...evs);
+    } else if (act.kind === "tap") {
+      const code = (act.code ?? 0x04) & 0xff;
+      out.push({ code, isUp: false, type: 0, delay: 20 });
+      out.push({ code, isUp: true, type: 0, delay: 20 });
+    } else if (act.kind === "down") {
+      const code = (act.code ?? 0x04) & 0xff;
+      out.push({ code, isUp: false, type: 0, delay: 20 });
+    } else if (act.kind === "up") {
+      const code = (act.code ?? 0x04) & 0xff;
+      out.push({ code, isUp: true, type: 0, delay: 20 });
+    } else if (act.kind === "delay") {
+      const ms = Math.max(1, Math.min(65535, Number(act.ms) || 50));
+      if (out.length > 0) {
+        out[out.length - 1].delay = ms;
+      }
+    }
+  }
+  return out;
+}
+
+function decompileEventsToMacroActions(events) {
+  const actions = [];
+  const evs = events || [];
+  let i = 0;
+  while (i < evs.length) {
+    const cur = evs[i];
+    const next = evs[i + 1];
+    // Collapse short Down+Up pair of the same key into a clean Vial "Tap" row
+    if (
+      cur &&
+      next &&
+      !cur.isUp &&
+      next.isUp &&
+      cur.code === next.code &&
+      (cur.delay || 20) <= 45
+    ) {
+      actions.push({ kind: "tap", code: cur.code & 0xff });
+      const afterDelay = next.delay || 0;
+      if (i + 2 < evs.length && afterDelay > 35) {
+        actions.push({ kind: "delay", ms: afterDelay });
+      }
+      i += 2;
+      continue;
+    }
+    actions.push({ kind: cur.isUp ? "up" : "down", code: cur.code & 0xff });
+    const d = cur.delay || 0;
+    if (i + 1 < evs.length && d > 35) {
+      actions.push({ kind: "delay", ms: d });
+    }
+    i += 1;
+  }
+  return actions;
+}
+
+function ensureMacroActions(macro) {
+  if (!macro) return [];
+  if (!Array.isArray(macro.actions)) {
+    macro.actions = decompileEventsToMacroActions(macro.events || []);
+  }
+  return macro.actions;
+}
+
+function syncMacroEventsFromActions(macro) {
+  if (!macro) return;
+  macro.events = compileMacroActionsToEvents(ensureMacroActions(macro));
+  updateMacroMemoryUI();
 }
 
 function stopMacroRecording() {
@@ -1274,6 +1357,9 @@ function stopMacroRecording() {
   }
   const st = $("macroRecordStatus");
   if (st) st.textContent = t("macroRecordHint");
+  if (activeMacro) {
+    activeMacro.actions = decompileEventsToMacroActions(activeMacro.events);
+  }
   renderMacroEditor();
   renderMacroKeyTiles();
 }
@@ -1382,6 +1468,172 @@ function handleMacroRecordEvent(e, isUp) {
   processMacroRecordKey(e.code, isUp, e.repeat);
 }
 
+function createMacroActionRow(activeMacro, act, idx, total) {
+  const row = document.createElement("div");
+  row.className = "macro-row";
+
+  // 1. Up / Down reorder buttons (just like Vial)
+  const moveWrap = document.createElement("div");
+  moveWrap.className = "macro-row-move";
+
+  const btnUp = document.createElement("button");
+  btnUp.type = "button";
+  btnUp.className = "macro-icon-btn";
+  btnUp.textContent = "▲";
+  btnUp.disabled = idx === 0;
+  btnUp.title = state.lang === "vi" ? "Di chuyển lên" : "Move up";
+  btnUp.addEventListener("click", () => {
+    const acts = ensureMacroActions(activeMacro);
+    if (idx <= 0) return;
+    [acts[idx - 1], acts[idx]] = [acts[idx], acts[idx - 1]];
+    syncMacroEventsFromActions(activeMacro);
+    renderMacroEditor();
+  });
+
+  const btnDown = document.createElement("button");
+  btnDown.type = "button";
+  btnDown.className = "macro-icon-btn";
+  btnDown.textContent = "▼";
+  btnDown.disabled = idx >= total - 1;
+  btnDown.title = state.lang === "vi" ? "Di chuyển xuống" : "Move down";
+  btnDown.addEventListener("click", () => {
+    const acts = ensureMacroActions(activeMacro);
+    if (idx >= acts.length - 1) return;
+    [acts[idx + 1], acts[idx]] = [acts[idx], acts[idx + 1]];
+    syncMacroEventsFromActions(activeMacro);
+    renderMacroEditor();
+  });
+  moveWrap.appendChild(btnUp);
+  moveWrap.appendChild(btnDown);
+  row.appendChild(moveWrap);
+
+  // 2. Action Behavior Dropdown (Text / Down / Up / Tap / Delay (ms))
+  const sel = document.createElement("select");
+  sel.className = "macro-action-select";
+  const opts = [
+    ["text", "Text"],
+    ["down", "Down"],
+    ["up", "Up"],
+    ["tap", "Tap"],
+    ["delay", "Delay (ms)"],
+  ];
+  for (const [val, lbl] of opts) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = lbl;
+    sel.appendChild(o);
+  }
+  sel.value = act.kind || "tap";
+  sel.addEventListener("change", () => {
+    const newKind = sel.value;
+    act.kind = newKind;
+    if (newKind === "text" && typeof act.text !== "string") act.text = "";
+    if ((newKind === "tap" || newKind === "down" || newKind === "up") && act.code === undefined) act.code = 0x04;
+    if (newKind === "delay" && !act.ms) act.ms = 100;
+    listeningMacroAction = null;
+    syncDesktopRawKeyMode();
+    syncMacroEventsFromActions(activeMacro);
+    renderMacroEditor();
+  });
+  row.appendChild(sel);
+
+  // 3. Value Editor (adapts to Text / Key / Delay)
+  const valWrap = document.createElement("div");
+  valWrap.className = "macro-row-val";
+
+  if (act.kind === "text") {
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = act.text || "";
+    inp.placeholder = state.lang === "vi" ? "Nhập chuỗi văn bản..." : "Enter text...";
+    inp.addEventListener("input", () => {
+      act.text = inp.value;
+      syncMacroEventsFromActions(activeMacro);
+    });
+    valWrap.appendChild(inp);
+  } else if (act.kind === "delay") {
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.min = "1";
+    inp.max = "65535";
+    inp.value = String(act.ms || 100);
+    inp.addEventListener("input", () => {
+      act.ms = Math.max(1, Math.min(65535, Number(inp.value) || 1));
+      syncMacroEventsFromActions(activeMacro);
+    });
+    const unit = document.createElement("span");
+    unit.className = "muted";
+    unit.style.fontSize = "12px";
+    unit.textContent = "ms";
+    valWrap.appendChild(inp);
+    valWrap.appendChild(unit);
+  } else {
+    // Tap / Down / Up -> Key select + live key capture button
+    const keySel = document.createElement("select");
+    for (const k of MACRO_KEY_OPTIONS) {
+      const o = document.createElement("option");
+      o.value = String(k.code);
+      o.textContent = k.label;
+      keySel.appendChild(o);
+    }
+    const curCode = act.code ?? 0x04;
+    if (!MACRO_KEY_OPTIONS.some((k) => k.code === curCode)) {
+      const customOpt = document.createElement("option");
+      customOpt.value = String(curCode);
+      customOpt.textContent = hidUsageName(curCode);
+      keySel.appendChild(customOpt);
+    }
+    keySel.value = String(curCode);
+    keySel.addEventListener("change", () => {
+      act.code = Number(keySel.value) & 0xff;
+      syncMacroEventsFromActions(activeMacro);
+    });
+
+    const isListening =
+      listeningMacroAction &&
+      listeningMacroAction.macroIdx === state.selectedMacroIdx &&
+      listeningMacroAction.actionIdx === idx;
+    const capBtn = document.createElement("button");
+    capBtn.type = "button";
+    capBtn.className = `macro-key-cap-btn${isListening ? " listening" : ""}`;
+    capBtn.textContent = isListening
+      ? (state.lang === "vi" ? "Nhấn phím..." : "Press key...")
+      : (state.lang === "vi" ? "Bắt phím" : "Capture");
+    capBtn.addEventListener("click", () => {
+      if (isListening) {
+        listeningMacroAction = null;
+      } else {
+        listeningMacroAction = { macroIdx: state.selectedMacroIdx, actionIdx: idx };
+      }
+      syncDesktopRawKeyMode();
+      renderMacroEditor();
+    });
+
+    valWrap.appendChild(keySel);
+    valWrap.appendChild(capBtn);
+  }
+  row.appendChild(valWrap);
+
+  // 4. Delete row button
+  const btnDel = document.createElement("button");
+  btnDel.type = "button";
+  btnDel.className = "macro-icon-btn danger";
+  btnDel.textContent = "×";
+  btnDel.title = state.lang === "vi" ? "Xóa bước này" : "Delete step";
+  btnDel.addEventListener("click", () => {
+    const acts = ensureMacroActions(activeMacro);
+    acts.splice(idx, 1);
+    listeningMacroAction = null;
+    syncDesktopRawKeyMode();
+    syncMacroEventsFromActions(activeMacro);
+    renderMacroEditor();
+    renderMacroKeyTiles();
+  });
+  row.appendChild(btnDel);
+
+  return row;
+}
+
 function renderMacroEditor() {
   updateMacroMemoryUI();
   const slotList = $("macroSlotList");
@@ -1392,6 +1644,8 @@ function renderMacroEditor() {
     const countLabel = `${m.events.length}`;
     btn.innerHTML = `<span>M${idx + 1} — ${m.name}</span><small class="muted">${countLabel}</small>`;
     btn.addEventListener("click", () => {
+      listeningMacroAction = null;
+      syncDesktopRawKeyMode();
       state.selectedMacroIdx = idx;
       renderMacroEditor();
     });
@@ -1401,16 +1655,18 @@ function renderMacroEditor() {
   const stepList = $("macroStepList");
   stepList.innerHTML = "";
   const activeMacro = state.macros[state.selectedMacroIdx];
-  if (!activeMacro || activeMacro.events.length === 0) {
+  const actions = ensureMacroActions(activeMacro);
+  if (!activeMacro || actions.length === 0) {
     const empty = document.createElement("span");
     empty.className = "muted";
+    empty.style.fontSize = "12px";
     empty.textContent = t("macroEmpty");
     stepList.appendChild(empty);
     return;
   }
 
-  activeMacro.events.forEach((ev, stepIdx) => {
-    stepList.appendChild(createMacroStepChip(activeMacro, ev, stepIdx));
+  actions.forEach((act, idx) => {
+    stepList.appendChild(createMacroActionRow(activeMacro, act, idx, actions.length));
   });
 }
 
@@ -1766,7 +2022,8 @@ async function pullFromDevice() {
     const hwMacros = await dev.readMacros();
     if (hwMacros && hwMacros.length) {
       for (let i = 0; i < 8; i++) {
-        state.macros[i] = hwMacros[i] || { name: `Macro ${i + 1}`, events: [] };
+        const m = hwMacros[i] || { name: `Macro ${i + 1}`, events: [] };
+        state.macros[i] = { ...m, actions: decompileEventsToMacroActions(m.events) };
       }
       renderMacroEditor();
       renderMacroKeyTiles();
@@ -2202,14 +2459,27 @@ function wireEvents() {
   });
   $("btnMacroRecord").addEventListener("click", () => toggleMacroRecording());
 
+  $("btnMacroAddAction").addEventListener("click", () => {
+    const activeMacro = state.macros[state.selectedMacroIdx];
+    const acts = ensureMacroActions(activeMacro);
+    acts.push({ kind: "tap", code: 0x04 });
+    syncMacroEventsFromActions(activeMacro);
+    renderMacroEditor();
+    renderMacroKeyTiles();
+    const list = $("macroStepList");
+    if (list) list.scrollTop = list.scrollHeight;
+  });
+
   $("btnMacroGenText").addEventListener("click", () => {
     const txt = $("macroTextInput").value;
     if (!txt) return;
     const activeMacro = state.macros[state.selectedMacroIdx];
-    const generated = textToMacroEvents(txt, getMacroDelay());
-    activeMacro.events.push(...generated);
+    const acts = ensureMacroActions(activeMacro);
+    acts.push({ kind: "text", text: txt });
+    syncMacroEventsFromActions(activeMacro);
     $("macroTextInput").value = "";
     renderMacroEditor();
+    renderMacroKeyTiles();
   });
 
   $("macroKeyCapture").addEventListener("focus", () => syncDesktopRawKeyMode());
@@ -2225,14 +2495,24 @@ function wireEvents() {
   });
 
   $("btnMacroClear").addEventListener("click", () => {
-    state.macros[state.selectedMacroIdx].events = [];
+    const activeMacro = state.macros[state.selectedMacroIdx];
+    activeMacro.actions = [];
+    activeMacro.events = [];
+    listeningMacroAction = null;
+    syncDesktopRawKeyMode();
     $("macroKeyCapture").value = "";
     renderMacroEditor();
+    renderMacroKeyTiles();
   });
 
   $("btnFlashMacros").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (macroRecording) stopMacroRecording();
+    for (const m of state.macros) {
+      if (Array.isArray(m.actions)) {
+        m.events = compileMacroActionsToEvents(m.actions);
+      }
+    }
     try {
       const sanitized = await dev.writeMacros(state.macros);
       if (Array.isArray(sanitized)) {
@@ -2808,16 +3088,17 @@ function handleMacroSingleKeyCapture(code, mods, source) {
   if (!code || isCrossSourceDuplicate(`mcap:${code}`, false, source)) return;
   const hid = DOM_CODE_TO_HID[code];
   if (hid === undefined) return;
-  const delay = getMacroDelay();
   const activeMacro = state.macros[state.selectedMacroIdx];
-  for (const m of mods) activeMacro.events.push({ code: m, isUp: false, type: 0, delay });
-  activeMacro.events.push({ code: hid, isUp: false, type: 0, delay });
-  activeMacro.events.push({ code: hid, isUp: true, type: 0, delay });
+  const acts = ensureMacroActions(activeMacro);
+  for (const m of mods) acts.push({ kind: "down", code: m });
+  acts.push({ kind: "tap", code: hid });
   for (let i = mods.length - 1; i >= 0; i--) {
-    activeMacro.events.push({ code: mods[i], isUp: true, type: 0, delay });
+    acts.push({ kind: "up", code: mods[i] });
   }
+  syncMacroEventsFromActions(activeMacro);
   $("macroKeyCapture").value = `${mods.map(hidUsageName).concat(hidUsageName(hid)).join(" + ")}`;
   renderMacroEditor();
+  renderMacroKeyTiles();
 }
 
 function dispatchCapturedKey(code, key, isUp, isRepeat, source) {
@@ -2827,6 +3108,25 @@ function dispatchCapturedKey(code, key, isUp, isRepeat, source) {
   if (DOM_MOD_CODE_TO_HID[effectiveCode] !== undefined) {
     if (isUp) rawHeldModCodes.delete(effectiveCode);
     else rawHeldModCodes.add(effectiveCode);
+  }
+
+  // Row-level Vial "Bắt phím" capture button
+  if (!isUp && !isRepeat && listeningMacroAction && state.activeTab === "macros") {
+    if (isCrossSourceDuplicate(`rowcap:${effectiveCode}`, false, source)) return;
+    const hid = DOM_CODE_TO_HID[effectiveCode] ?? DOM_MOD_CODE_TO_HID[effectiveCode];
+    if (hid !== undefined) {
+      const m = state.macros[listeningMacroAction.macroIdx];
+      const acts = ensureMacroActions(m);
+      const act = acts[listeningMacroAction.actionIdx];
+      if (act) {
+        act.code = hid;
+        syncMacroEventsFromActions(m);
+      }
+      listeningMacroAction = null;
+      syncDesktopRawKeyMode();
+      renderMacroEditor();
+      return;
+    }
   }
 
   const activeId = document.activeElement && document.activeElement.id;
@@ -2865,6 +3165,12 @@ window.addEventListener("keydown", (e) => {
   if (Number(state.config.ledModeHw) === 7 && !e.repeat) {
     const uiIdx = DOM_CODE_TO_UI[e.code];
     if (uiIdx !== undefined) triggerRgbReactivePulse(uiIdx);
+  }
+  if (listeningMacroAction && state.activeTab === "macros") {
+    e.preventDefault();
+    e.stopPropagation();
+    dispatchCapturedKey(e.code, e.key, false, e.repeat, "dom");
+    return;
   }
   if (macroRecording && state.activeTab === "macros") {
     e.preventDefault();

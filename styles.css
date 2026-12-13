@@ -1083,6 +1083,142 @@ input[type="range"] {
   width: 100%;
 }
 
+/* ==================== VIAL-STYLE MACRO ACTION EDITOR ==================== */
+.macro-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 64px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--bg-input);
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+
+.macro-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.macro-row-move {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.macro-icon-btn {
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--border-hi);
+  background: var(--bg-input);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.macro-icon-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--via-accent);
+  background: rgba(224, 90, 109, 0.12);
+}
+
+.macro-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.macro-icon-btn.danger:hover:not(:disabled) {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.macro-action-select {
+  width: 116px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 5px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+}
+
+.macro-row-val {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.macro-row-val input[type="text"],
+.macro-row-val input[type="number"],
+.macro-row-val select {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 5px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+}
+
+.macro-row-val input[type="text"] {
+  flex: 1;
+  min-width: 120px;
+}
+
+.macro-row-val input[type="number"] {
+  width: 96px;
+  text-align: center;
+}
+
+.macro-row-val select {
+  flex: 1;
+  max-width: 240px;
+}
+
+.macro-key-cap-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 5px;
+  border: 1px solid var(--border-hi);
+  background: var(--bg-input);
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.macro-key-cap-btn:hover {
+  color: var(--text);
+  border-color: var(--via-teal);
+}
+
+.macro-key-cap-btn.listening {
+  border-color: var(--via-accent);
+  color: #fff;
+  background: var(--via-accent);
+}
+
 input[type="checkbox"] {
   width: 18px;
   height: 18px;

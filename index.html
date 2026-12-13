@@ -272,10 +272,11 @@
             <div id="macroMemBreakdown" class="chip-grid"></div>
           </div>
 
-          <!-- Shared Step Display & Action Bar -->
-          <div id="macroStepList" class="chip-grid" style="min-height:52px; padding:8px; background:var(--bg-input); border-radius:6px; border:1px solid var(--border);"></div>
+          <!-- Shared Vial-Style Step Editor & Action Bar -->
+          <div id="macroStepList" class="macro-action-list"></div>
 
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button id="btnMacroAddAction" class="btn btn-sm">+ Thêm hành động</button>
             <button id="btnFlashMacros" class="btn btn-primary" data-i18n="macroFlashBtn">Lưu Macro xuống bàn phím (CMD 0x15)</button>
             <button id="btnMacroClear" class="btn btn-sm btn-danger" style="margin-left:auto;" data-i18n="macroClearBtn">Xóa các bước</button>
           </div>

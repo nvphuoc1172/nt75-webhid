@@ -312,12 +312,12 @@
 
           <div class="setting-row">
             <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="brightnessVal" style="color:var(--via-accent)">4 / 4</strong></label>
-            <input id="lightBrightness" type="range" min="0" max="4" value="4" />
+            <input id="lightBrightness" type="range" min="0" max="4" value="4" data-ideal="3" data-ideal-label="3 / 4" />
           </div>
 
           <div class="setting-row">
             <label><span data-i18n="lightSpeedLabel">Tốc độ hiệu ứng:</span> <strong id="speedVal" style="color:var(--via-accent)">2 / 4</strong></label>
-            <input id="lightSpeed" type="range" min="0" max="4" value="2" />
+            <input id="lightSpeed" type="range" min="0" max="4" value="2" data-ideal="2" data-ideal-label="2 / 4" />
           </div>
 
           <div class="setting-row">
@@ -389,47 +389,30 @@
 
         <div id="light-pane-sideled" style="display:none; flex-direction:column; gap:10px;">
           <div class="card">
-            <h3 data-i18n="sideLedTitle">Tùy chỉnh LED viền (Side / Edge LED — Mode 17)</h3>
-            <p class="muted" data-i18n="sideLedHint">Tính năng mở rộng không có trong app gốc: chỉnh riêng màu sắc, độ sáng, tốc độ và chế độ đa sắc cho dải LED viền của NT75.</p>
+            <h3 data-i18n="sideLedTitle">Tùy chỉnh LED gầm / LED viền (Underglow — 0x1A / 0x1B)</h3>
+            <p class="muted" data-i18n="sideLedHint">Điều khiển trực tiếp 6 chế độ LED gầm (+ Tắt) và độ sáng (0–4) ghi độc lập tại địa chỉ 0x1A–0x1B, không làm thay đổi đèn nền phím chính.</p>
           </div>
 
           <div class="setting-row">
-            <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="sideLedBrightnessVal" style="color:var(--via-accent)">4 / 4</strong></label>
-            <input id="sideLedBrightness" type="range" min="0" max="4" value="4" />
-          </div>
-
-          <div class="setting-row">
-            <label><span data-i18n="lightSpeedLabel">Tốc độ hiệu ứng:</span> <strong id="sideLedSpeedVal" style="color:var(--via-accent)">2 / 4</strong></label>
-            <input id="sideLedSpeed" type="range" min="0" max="4" value="2" />
-          </div>
-
-          <div class="setting-row">
-            <label data-i18n="sideLedMultiColor">Chế độ Đa sắc LED viền (Rainbow)</label>
-            <input id="sideLedMultiColor" type="checkbox" />
-          </div>
-
-          <div class="setting-row">
-            <label data-i18n="sideLedFxLabel">Kiểu hiệu ứng phụ (ZZCC Mode):</label>
-            <select id="sideLedZzccMode" style="min-width:200px;">
-              <option value="0">0 — Mặc định (Default)</option>
-              <option value="1">1 — Mode 1</option>
-              <option value="2">2 — Mode 2</option>
-              <option value="3">3 — Mode 3</option>
-              <option value="4">4 — Mode 4</option>
-              <option value="5">5 — Tắt / Mode 5</option>
+            <label data-i18n="sideLedFxLabel">Chế độ LED gầm (0x1A):</label>
+            <select id="sideLedMode" style="min-width:300px;">
+              <option value="0">1 — Chuyển màu chạy trái → phải (Rainbow Wave)</option>
+              <option value="1">2 — Sáng tĩnh hoàn toàn (Static)</option>
+              <option value="2">3 — Sáng tĩnh nhấp nháy (Static Blink)</option>
+              <option value="3">4 — Chuyển màu cả dãy đứng yên (Spectrum Cycle)</option>
+              <option value="4">5 — Chia đôi chạy đụng nhau đổi hướng &amp; đổi màu (Split Bounce)</option>
+              <option value="5">6 — Chia 2 phần chạy trái → phải &amp; đổi màu (Dual Chase)</option>
+              <option value="6">Tắt LED gầm (Off)</option>
             </select>
           </div>
 
-          <div class="card">
-            <h3 data-i18n="sideLedColorLabel">Màu LED viền (RGB):</h3>
-            <div id="sideLedSwatches" class="swatches"></div>
-            <div class="rgb-row">
-              <input id="sideLedColorPicker" type="color" value="#0099ff" />
-              <label>R <input id="sideLedR" type="number" min="0" max="255" value="0" /></label>
-              <label>G <input id="sideLedG" type="number" min="0" max="255" value="153" /></label>
-              <label>B <input id="sideLedB" type="number" min="0" max="255" value="255" /></label>
-              <button id="btnApplySideLed" class="btn btn-primary" style="margin-left:auto;" data-i18n="sideLedApplyBtn">Lưu LED viền xuống phím</button>
-            </div>
+          <div class="setting-row">
+            <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="sideLedBrightnessVal" style="color:var(--via-accent)">3 / 3</strong></label>
+            <input id="sideLedBrightness" type="range" min="0" max="3" value="3" data-ideal="2" data-ideal-label="2 / 3" />
+          </div>
+
+          <div class="setting-row" style="justify-content:flex-end;">
+            <button id="btnApplySideLed" class="btn btn-primary" data-i18n="sideLedApplyBtn">Lưu LED gầm xuống phím</button>
           </div>
         </div>
 
@@ -481,17 +464,17 @@
 
           <div class="setting-row">
             <label><span data-i18n="musicGainLabel">Thu phóng tín hiệu (Gain):</span> <strong id="musicGainVal" style="color:var(--via-accent)">1.0x</strong></label>
-            <input id="musicGain" type="range" min="0.0" max="2.0" step="0.1" value="1.0" />
+            <input id="musicGain" type="range" min="0.0" max="2.0" step="0.1" value="1.0" data-ideal="1.0" data-ideal-label="1.0x" />
           </div>
 
           <div class="setting-row">
             <label><span data-i18n="musicSensLabel">Độ nhạy âm thanh:</span> <strong id="musicSensitivityVal" style="color:var(--via-accent)">1.4x</strong></label>
-            <input id="musicSensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.4" />
+            <input id="musicSensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.4" data-ideal="1.4" data-ideal-label="1.4x" />
           </div>
 
           <div class="setting-row">
             <label><span data-i18n="musicSmoothLabel">Độ mượt chuyển động:</span> <strong id="musicSmoothingVal" style="color:var(--via-accent)">65%</strong></label>
-            <input id="musicSmoothing" type="range" min="20" max="90" step="5" value="65" />
+            <input id="musicSmoothing" type="range" min="20" max="90" step="5" value="65" data-ideal="65" data-ideal-label="65%" />
           </div>
 
           <div class="setting-row">

@@ -551,11 +551,62 @@ export class NT75Device {
       const offset = (cfg.profileIndex || 0) * 0x19;
       await this.beginSession();
       try {
-        await this.writeChunked(CMD.WRITE_CONFIG, buf, offset);
+        // Write only bytes 0x00..0x19 (26 bytes) so we never overwrite byte 0x1A (Underglow / Side LED mode)
+        await this.writeChunked(CMD.WRITE_CONFIG, buf.subarray(0, 26), offset);
       } finally {
         await this.endSession();
       }
       this.log("SYS", `Applied lighting & system config (profile ${cfg.profileIndex + 1}, ledMode=${cfg.ledModeHw})`);
+    });
+  }
+
+  /**
+   * Read Underglow / Side LED config directly from hardware config flash:
+   * - Profile 0: 0x001A (mode 0..6), 0x001B (brightness 0..4)
+   * - Profile 1: 0x005A..0x005B
+   * - Profile 2: 0x009A..0x009B
+   */
+  async readSideLed(profileIndex = 0) {
+    if (this.demoMode) {
+      return { mode: 0, brightness: 3 };
+    }
+    const offset = (profileIndex || 0) * 0x40 + 0x1a;
+    return this._withCmdLock(async () => {
+      await this.beginSession();
+      try {
+        const raw = await this.readChunked(CMD.READ_CONFIG, 2, offset);
+        this.log("RX", `SideLed[0x${offset.toString(16).toUpperCase()}]`, Array.from(raw));
+        return {
+          mode: Math.max(0, Math.min(6, raw[0] ?? 0)),
+          brightness: Math.max(0, Math.min(3, raw[1] ?? 3)),
+        };
+      } finally {
+        await this.endSession();
+      }
+    });
+  }
+
+  /**
+   * Write Underglow / Side LED mode (0..6) and brightness (0..4) directly to 0x1A..0x1B
+   * without touching main key backlight bytes (0x00..0x19).
+   */
+  async writeSideLed(sideCfg, profileIndex = 0) {
+    const mode = Math.max(0, Math.min(6, sideCfg.mode | 0));
+    const brightness = Math.max(0, Math.min(3, sideCfg.brightness | 0));
+    if (this.demoMode) {
+      this.log("SYS", `Demo Side LED applied (mode=${mode}, brightness=${brightness})`);
+      return;
+    }
+    const offset = (profileIndex || 0) * 0x40 + 0x1a;
+    const payload = new Uint8Array([mode, brightness]);
+    return this._withCmdLock(async () => {
+      await this.beginSession();
+      try {
+        await this.writeChunked(CMD.WRITE_CONFIG, payload, offset);
+      } finally {
+        await this.endSession();
+      }
+      this.log("SYS", `Applied Underglow / Side LED @ 0x${offset.toString(16).toUpperCase()} (mode=${mode}, brightness=${brightness})`);
     });
   }
 

@@ -125,13 +125,8 @@ const state = {
   savedLayers: { 0: {}, 1: {}, 2: {} },
   trnsKeys: new Set(),
   sideLed: {
-    brightness: 4,
-    speed: 2,
-    multiColor: 0,
-    red: 0,
-    green: 153,
-    blue: 255,
-    zzccLedMode: 0,
+    mode: 0, // 0..5 = 6 hardware underglow modes, 6 = Off (addr 0x1A)
+    brightness: 3, // 0..3, 0 = Off, 3 = Max (addr 0x1B)
   },
   perKeyColors: {},
 
@@ -791,7 +786,9 @@ function applySideLedPreview(nowMs = performance.now()) {
   if (!chassis) return;
   const s = state.sideLed;
   const muted = state.activeTab === "tester";
-  const isOff = muted || !s || s.brightness === 0 || s.zzccLedMode === 5;
+  const mode = Number(s?.mode ?? 0);
+  const bright = Number(s?.brightness ?? 3);
+  const isOff = muted || !s || bright === 0 || mode === 6;
   if (isOff) {
     if (lastSideLedKey !== "off") {
       lastSideLedKey = "off";
@@ -800,18 +797,43 @@ function applySideLedPreview(nowMs = performance.now()) {
     return;
   }
 
-  let r = s.red;
-  let g = s.green;
-  let b = s.blue;
-  if (s.multiColor) {
-    const speedMul = 0.45 + (Number(s.speed) || 2) * 0.45;
-    const hue = ((nowMs / 1000) * 65 * speedMul) % 360;
+  let r = 0, g = 190, b = 255;
+  let pulse = 1;
+  const tSec = nowMs / 1000;
+  if (mode === 0) {
+    // Rainbow Wave left -> right
+    const hue = (tSec * 75) % 360;
     [r, g, b] = hslToRgbTuple(hue, 0.96, 0.56);
+  } else if (mode === 1) {
+    // Static
+    [r, g, b] = [0, 195, 255];
+  } else if (mode === 2) {
+    // Static Blink
+    [r, g, b] = [0, 195, 255];
+    pulse = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(tSec * 4.2));
+  } else if (mode === 3) {
+    // Full-strip Spectrum Cycle
+    const hue = (tSec * 50) % 360;
+    [r, g, b] = hslToRgbTuple(hue, 0.95, 0.55);
+  } else if (mode === 4) {
+    // Split Bounce (color changes each bounce)
+    const step = Math.floor(tSec * 2.2);
+    const hue = (step * 57) % 360;
+    [r, g, b] = hslToRgbTuple(hue, 0.96, 0.56);
+    pulse = 0.35 + 0.65 * Math.abs(Math.sin(tSec * Math.PI * 2.2));
+  } else if (mode === 5) {
+    // Dual Chase left -> right (color changes each blink)
+    const step = Math.floor(tSec * 2.8);
+    const hue = (step * 73) % 360;
+    [r, g, b] = hslToRgbTuple(hue, 0.96, 0.56);
+    pulse = 0.3 + 0.7 * Math.abs(Math.sin(tSec * Math.PI * 2.8));
   }
+
   const qr = (r | 0) & 0xfc;
   const qg = (g | 0) & 0xfc;
   const qb = (b | 0) & 0xfc;
-  const alpha = Math.max(0.22, Math.min(1, (Number(s.brightness) || 4) / 4));
+  const baseAlpha = Math.max(0.28, Math.min(1, bright / 3));
+  const alpha = Math.max(0.08, Math.min(1, baseAlpha * pulse));
   const aStr = alpha.toFixed(2);
   const sideKey = `${qr},${qg},${qb},${aStr}`;
   if (sideKey === lastSideLedKey) return;
@@ -1161,7 +1183,7 @@ function startRgbPreviewLoop() {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
     if (document.hidden || musicEngine.running || state.activeTab === "tester") return;
     const mode = Number(state.config.ledModeHw) || 0;
-    const sideAnimated = Boolean(state.sideLed && state.sideLed.multiColor && state.sideLed.brightness > 0 && state.sideLed.zzccLedMode !== 5 && state.activeTab !== "tester");
+    const sideAnimated = Boolean(state.sideLed && state.sideLed.brightness > 0 && state.sideLed.mode !== 1 && state.sideLed.mode !== 6 && state.activeTab !== "tester");
     // Skip animation loop cost on purely static modes unless Side LED Rainbow is animating
     if ((mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) && !sideAnimated) return;
     // Adaptive FPS: ~24 FPS in Lighting tab, ~12 FPS in Keymap/Macro/System tabs to keep weak GPUs snappy
@@ -1989,41 +2011,14 @@ function renderColorSwatches() {
       box.appendChild(sw);
     }
   }
-  const sideBox = $("sideLedSwatches");
-  if (sideBox) {
-    sideBox.innerHTML = "";
-    for (const hex of COLOR_PRESETS) {
-      const sw = document.createElement("button");
-      sw.className = "swatch";
-      sw.style.background = hex;
-      sw.title = hex;
-      sw.addEventListener("click", () => {
-        const clean = hex.replace("#", "");
-        state.sideLed.red = parseInt(clean.slice(0, 2), 16);
-        state.sideLed.green = parseInt(clean.slice(2, 4), 16);
-        state.sideLed.blue = parseInt(clean.slice(4, 6), 16);
-        state.sideLed.multiColor = 0;
-        markDirty("sideLed");
-        syncSideLedControls();
-      });
-      sideBox.appendChild(sw);
-    }
-  }
 }
 
 function syncSideLedControls() {
   const s = state.sideLed;
   if (!$("sideLedBrightness")) return;
-  $("sideLedBrightness").value = String(s.brightness);
-  $("sideLedBrightnessVal").textContent = `${s.brightness} / 4`;
-  $("sideLedSpeed").value = String(s.speed);
-  $("sideLedSpeedVal").textContent = `${s.speed} / 4`;
-  $("sideLedMultiColor").checked = Boolean(s.multiColor);
-  $("sideLedZzccMode").value = String(s.zzccLedMode || 0);
-  $("sideLedR").value = String(s.red);
-  $("sideLedG").value = String(s.green);
-  $("sideLedB").value = String(s.blue);
-  $("sideLedColorPicker").value = rgbToHex(s.red, s.green, s.blue);
+  if ($("sideLedMode")) $("sideLedMode").value = String(s.mode ?? 0);
+  $("sideLedBrightness").value = String(s.brightness ?? 3);
+  $("sideLedBrightnessVal").textContent = `${s.brightness ?? 3} / 3`;
   applySideLedPreview();
 }
 
@@ -2320,6 +2315,13 @@ async function pullFromDevice() {
     activeHwLayer = Math.max(0, Math.min(2, cfg.profileIndex || 0));
   } catch (err) {
     dev.log("SYS", `Config read fallback: ${err.message}`);
+  }
+  try {
+    const side = await dev.readSideLed(state.profileIndex);
+    state.sideLed = { ...state.sideLed, ...side };
+    syncSideLedControls();
+  } catch (err) {
+    dev.log("SYS", `Side LED read fallback: ${err.message}`);
   }
 
   try {
@@ -2661,7 +2663,10 @@ function wireEvents() {
         try {
           const cfg = await dev.readConfig(state.profileIndex);
           state.config = { ...state.config, ...cfg, profileIndex: state.profileIndex };
+          const side = await dev.readSideLed(state.profileIndex);
+          state.sideLed = { ...state.sideLed, ...side };
           syncConfigControls();
+          syncSideLedControls();
           renderKeyboard();
         } catch (err) {
           showToast(err.message, true);
@@ -3050,66 +3055,23 @@ function wireEvents() {
     }
   });
 
-  // Side LED (Edge LED — Mode 17) controls
+  // Underglow / Side LED (0x1A mode 0..6, 0x1B brightness 0..4) controls
+  $("sideLedMode").addEventListener("change", (e) => {
+    state.sideLed.mode = Math.max(0, Math.min(6, Number(e.target.value) || 0));
+    markDirty("sideLed");
+    applySideLedPreview();
+  });
   $("sideLedBrightness").addEventListener("input", (e) => {
-    state.sideLed.brightness = Number(e.target.value);
+    state.sideLed.brightness = Math.max(0, Math.min(3, Number(e.target.value) || 0));
     markDirty("sideLed");
-    $("sideLedBrightnessVal").textContent = `${state.sideLed.brightness} / 4`;
+    $("sideLedBrightnessVal").textContent = `${state.sideLed.brightness} / 3`;
     applySideLedPreview();
   });
-  $("sideLedSpeed").addEventListener("input", (e) => {
-    state.sideLed.speed = Number(e.target.value);
-    markDirty("sideLed");
-    $("sideLedSpeedVal").textContent = `${state.sideLed.speed} / 4`;
-    applySideLedPreview();
-  });
-  $("sideLedMultiColor").addEventListener("change", (e) => {
-    state.sideLed.multiColor = e.target.checked ? 1 : 0;
-    markDirty("sideLed");
-    applySideLedPreview();
-  });
-  $("sideLedZzccMode").addEventListener("change", (e) => {
-    state.sideLed.zzccLedMode = Number(e.target.value) || 0;
-    markDirty("sideLed");
-    applySideLedPreview();
-  });
-  $("sideLedColorPicker").addEventListener("input", (e) => {
-    const clean = e.target.value.replace("#", "");
-    if (clean.length === 6) {
-      state.sideLed.red = parseInt(clean.slice(0, 2), 16);
-      state.sideLed.green = parseInt(clean.slice(2, 4), 16);
-      state.sideLed.blue = parseInt(clean.slice(4, 6), 16);
-      state.sideLed.multiColor = 0;
-      markDirty("sideLed");
-      syncSideLedControls();
-    }
-  });
-  for (const [id, ch] of [["sideLedR", "red"], ["sideLedG", "green"], ["sideLedB", "blue"]]) {
-    $(id).addEventListener("input", (e) => {
-      state.sideLed[ch] = Math.max(0, Math.min(255, Number(e.target.value) || 0));
-      state.sideLed.multiColor = 0;
-      markDirty("sideLed");
-      $("sideLedColorPicker").value = rgbToHex(state.sideLed.red, state.sideLed.green, state.sideLed.blue);
-      $("sideLedMultiColor").checked = false;
-      applySideLedPreview();
-    });
-  }
   $("btnApplySideLed").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     try {
-      const sideCfg = {
-        ...state.config,
-        ledModeHw: 17,
-        brightness: state.sideLed.brightness,
-        speed: state.sideLed.speed,
-        multiColor: state.sideLed.multiColor,
-        red: state.sideLed.red,
-        green: state.sideLed.green,
-        blue: state.sideLed.blue,
-        zzccLedMode: state.sideLed.zzccLedMode,
-      };
-      await dev.writeConfig(sideCfg);
+      await dev.writeSideLed(state.sideLed, state.profileIndex);
       dirtyFlags.sideLed = false;
       showToast(t("msgSavedSideLed"));
     } catch (err) {
@@ -3822,18 +3784,7 @@ async function runAutoSaveOnBlur() {
       dirtyFlags.light = false;
     }
     if (hasSide) {
-      const sideCfg = {
-        ...state.config,
-        ledModeHw: 17,
-        brightness: state.sideLed.brightness,
-        speed: state.sideLed.speed,
-        multiColor: state.sideLed.multiColor,
-        red: state.sideLed.red,
-        green: state.sideLed.green,
-        blue: state.sideLed.blue,
-        zzccLedMode: state.sideLed.zzccLedMode,
-      };
-      await dev.writeConfig(sideCfg);
+      await dev.writeSideLed(state.sideLed, state.profileIndex);
       dirtyFlags.sideLed = false;
     }
     dev.log("SYS", "Auto-Save on Blur completed");
@@ -4046,6 +3997,45 @@ function initLayoutScaleAndSplitter() {
   applyScale();
 }
 
+function initIdealSliderTicks() {
+  document.querySelectorAll('input[type="range"][data-ideal]').forEach((slider) => {
+    const min = Number(slider.min);
+    const max = Number(slider.max);
+    const ideal = Number(slider.dataset.ideal);
+    if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(ideal) || max <= min) return;
+    if (slider.parentElement && slider.parentElement.classList.contains("range-ideal-wrap")) return;
+
+    const wrap = document.createElement("div");
+    wrap.className = "range-ideal-wrap";
+    slider.parentNode.insertBefore(wrap, slider);
+    wrap.appendChild(slider);
+
+    const ratio = Math.max(0, Math.min(1, (ideal - min) / (max - min)));
+    const tick = document.createElement("button");
+    tick.type = "button";
+    tick.className = "range-ideal-tick";
+    tick.style.left = `calc(8px + (100% - 16px) * ${ratio.toFixed(6)})`;
+    const idealText = slider.dataset.idealLabel || String(ideal);
+    tick.title = `Mức lý tưởng: ${idealText} (nhấp để đặt)`;
+    tick.setAttribute("aria-label", tick.title);
+
+    const syncTickState = () => {
+      tick.classList.toggle("at-ideal", Math.abs(Number(slider.value) - ideal) < 1e-6);
+    };
+
+    tick.addEventListener("click", () => {
+      if (slider.disabled) return;
+      slider.value = String(ideal);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      syncTickState();
+    });
+    slider.addEventListener("input", syncTickState);
+    slider.addEventListener("change", syncTickState);
+    syncTickState();
+    wrap.appendChild(tick);
+  });
+}
+
 // Bootstrap
 initDefaults();
 applyCaseColor(state.caseColor);
@@ -4053,6 +4043,7 @@ renderModifierChips();
 renderColorSwatches();
 syncConfigControls();
 wireEvents();
+initIdealSliderTicks();
 applyLanguage();
 initLayoutScaleAndSplitter();
 renderMatrixInspector();

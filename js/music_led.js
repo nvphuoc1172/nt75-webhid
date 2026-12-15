@@ -193,10 +193,10 @@ export class MusicLedEngine {
           },
           systemAudio: "include",
         });
-        // Discard video track immediately — we only need audio
+        // Mute video track instead of stopping it (stopping video track on Windows Chromium
+        // can immediately terminate the paired system audio capture track!)
         stream.getVideoTracks().forEach((vt) => {
-          vt.stop();
-          stream.removeTrack(vt);
+          vt.enabled = false;
         });
         const audioTracks = stream.getAudioTracks();
         if (audioTracks.length === 0) {
@@ -605,6 +605,12 @@ export class MusicLedEngine {
         colorPos = sp ? sp.pos : k.nx;
       }
 
+      // Hardware LED low-end cutoff (~5% of max 255 = 13) to prevent dim/muddy LED glow
+      const LED_MIN_CUTOFF = 13; // ~0.05 * 255
+      if (this.bgOff && intensity < 0.05) {
+        intensity = 0;
+      }
+
       const target = this._paletteColor(colorPos, intensity, k.fingerCol);
       const prev = this.prevColors.get(k.uiIndex);
       if (prev) {
@@ -614,15 +620,23 @@ export class MusicLedEngine {
         let nr = prev.r + (target.r - prev.r) * a;
         let ng = prev.g + (target.g - prev.g) * a;
         let nb = prev.b + (target.b - prev.b) * a;
-        // Snap cleanly to pure 0 when silent so LEDs turn completely off
-        if (targetLum === 0 && nr < 2 && ng < 2 && nb < 2) {
+        const maxCh = Math.max(nr, ng, nb);
+        // Snap cleanly to pure 0 when decaying below 5% threshold so LEDs turn completely off
+        if (this.bgOff && targetLum === 0 && maxCh < LED_MIN_CUTOFF) {
           nr = 0; ng = 0; nb = 0;
         }
         prev.r = nr; prev.g = ng; prev.b = nb;
-        out[k.uiIndex] = { r: clamp255(nr), g: clamp255(ng), b: clamp255(nb) };
+        if (this.bgOff && Math.max(nr, ng, nb) < LED_MIN_CUTOFF) {
+          out[k.uiIndex] = { r: 0, g: 0, b: 0 };
+        } else {
+          out[k.uiIndex] = { r: clamp255(nr), g: clamp255(ng), b: clamp255(nb) };
+        }
       } else {
-        this.prevColors.set(k.uiIndex, { r: target.r, g: target.g, b: target.b });
-        out[k.uiIndex] = target;
+        const initColor = this.bgOff && Math.max(target.r, target.g, target.b) < LED_MIN_CUTOFF
+          ? { r: 0, g: 0, b: 0 }
+          : target;
+        this.prevColors.set(k.uiIndex, { r: initColor.r, g: initColor.g, b: initColor.b });
+        out[k.uiIndex] = initColor;
       }
     }
 

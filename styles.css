@@ -1175,6 +1175,53 @@ input[type="range"] {
   cursor: pointer;
 }
 
+.range-ideal-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 220px;
+  max-width: 100%;
+  padding-top: 12px;
+}
+
+.range-ideal-wrap input[type="range"] {
+  width: 100%;
+  margin: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.range-ideal-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  width: 14px;
+  height: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.range-ideal-tick::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid rgba(255, 255, 255, 0.55);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.55);
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.range-ideal-tick:hover::before,
+.range-ideal-tick.at-ideal::before {
+  border-right-color: var(--via-accent);
+  border-bottom-color: var(--via-accent);
+}
+
 .sidebar-card input[type="range"] {
   width: 100%;
 }

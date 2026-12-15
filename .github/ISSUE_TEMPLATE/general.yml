@@ -1,0 +1,66 @@
+name: Issue dùng chung
+description: Báo lỗi, đề xuất tính năng mới hoặc tạo công việc cụ thể.
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Loại issue
+      options:
+        - Báo lỗi
+        - Tính năng mới
+        - Công việc
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Mô tả và bối cảnh
+      description: Hiện có vấn đề hoặc nhu cầu gì? Ai bị ảnh hưởng và trong tình huống nào?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Chi tiết theo loại issue
+      description: Chỉ điền nội dung phù hợp với loại đã chọn.
+      placeholder: |
+        Báo lỗi — Các bước tái hiện, kết quả thực tế, trình duyệt và hệ điều hành.
+        Tính năng mới — Trường hợp sử dụng và hành vi đề xuất.
+        Công việc — Phạm vi, đầu việc chính và phụ thuộc nếu có.
+  - type: textarea
+    id: expected_outcome
+    attributes:
+      label: Kết quả mong muốn
+      description: Hành vi đúng, đầu ra cần bàn giao hoặc cách kiểm tra issue đã hoàn thành.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: Tài liệu liên quan
+      description: Thêm liên kết issue, ảnh chụp hoặc log đã loại bỏ dữ liệu nhạy cảm nếu có.
+
+  - type: input
+    id: affected_version
+    attributes:
+      label: Phiên bản gặp lỗi
+      description: Nếu báo lỗi, nhập phiên bản ứng dụng đang dùng.
+      placeholder: Ví dụ v1.2.3
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Nền tảng sử dụng
+      description: Nếu báo lỗi, chọn hệ điều hành gặp lỗi.
+      options:
+        - Windows
+        - Linux
+  - type: dropdown
+    id: package_format
+    attributes:
+      label: Định dạng gói cài đặt
+      description: Nếu báo lỗi, chọn đúng loại gói đã tải hoặc cài đặt.
+      options:
+        - Portable EXE (Windows)
+        - Setup EXE (Windows)
+        - DEB (Linux)
+        - AppImage (Linux)

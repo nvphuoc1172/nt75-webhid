@@ -39,3 +39,28 @@ body:
     attributes:
       label: Tài liệu liên quan
       description: Thêm liên kết issue, ảnh chụp hoặc log đã loại bỏ dữ liệu nhạy cảm nếu có.
+
+  - type: input
+    id: affected_version
+    attributes:
+      label: Phiên bản gặp lỗi
+      description: Nếu báo lỗi, nhập phiên bản ứng dụng đang dùng.
+      placeholder: Ví dụ v1.2.3
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Nền tảng sử dụng
+      description: Nếu báo lỗi, chọn hệ điều hành gặp lỗi.
+      options:
+        - Windows
+        - Linux
+  - type: dropdown
+    id: package_format
+    attributes:
+      label: Định dạng gói cài đặt
+      description: Nếu báo lỗi, chọn đúng loại gói đã tải hoặc cài đặt.
+      options:
+        - Portable EXE (Windows)
+        - Setup EXE (Windows)
+        - DEB (Linux)
+        - AppImage (Linux)

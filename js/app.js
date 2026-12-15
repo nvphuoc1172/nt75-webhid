@@ -28,6 +28,7 @@ import {
 } from "./keycodes.js";
 import { NT75Device } from "./protocol.js";
 import { MusicLedEngine, MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
+import { LiveFxEngine, LIVE_FX_EFFECTS } from "./live_fx.js";
 
 const DOM_CODE_TO_HID = {
   KeyA: 0x04, KeyB: 0x05, KeyC: 0x06, KeyD: 0x07, KeyE: 0x08, KeyF: 0x09,
@@ -162,8 +163,11 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const musicEngine = new MusicLedEngine();
+const liveFxEngine = new LiveFxEngine();
 const keycapVisuals = new Map();
 let musicHwReady = false;
+let liveFxHwReady = false;
+const isLiveRgbActive = () => musicEngine.running || liveFxEngine.running;
 
 const hidLogEl = $("hidLog");
 const dev = new NT75Device((entry) => {
@@ -201,6 +205,22 @@ function getActiveLayerMap() {
 function getDefaultForLayer(layerIdx, uiIdx) {
   if (layerIdx === 0) return REFERENCE_KEY_TABLE[uiIdx] || BLANK_KEY;
   return TRANSPARENT_KEY;
+}
+
+let savedMacrosSnapshot = "";
+function serializeMacrosForDirtyCheck() {
+  return JSON.stringify(
+    state.macros.map((m) => ({
+      e: (m && Array.isArray(m.events) ? m.events : []).map((ev) => [ev.code, ev.isUp ? 1 : 0, ev.type || 0, ev.delay || 0]),
+      a: (m && Array.isArray(m.actions) ? m.actions : []).map((ac) => [ac.kind, ac.code || 0, ac.delay || 0, ac.holdMs || 0]),
+    }))
+  );
+}
+function snapshotSavedMacros() {
+  savedMacrosSnapshot = serializeMacrosForDirtyCheck();
+}
+function hasUnsavedMacros() {
+  return serializeMacrosForDirtyCheck() !== savedMacrosSnapshot;
 }
 
 function snapshotSavedKeymap() {
@@ -264,6 +284,7 @@ function initDefaults() {
     cw: [0x30, 0xe9, 0x00],
   };
   snapshotSavedKeymap();
+  snapshotSavedMacros();
 }
 
 function applyLanguage() {
@@ -341,7 +362,7 @@ function applyCaseColor(colorId) {
       b.classList.toggle("active", b.dataset.case === chosen);
     });
   }
-  if (!musicEngine.running && keycapVisuals.size > 0) {
+  if (!isLiveRgbActive() && keycapVisuals.size > 0) {
     renderRgbPreviewFrame(performance.now());
   }
 }
@@ -422,7 +443,7 @@ try {
 
 function scheduleAutoApply(delayMs = 450) {
   if (saveMode !== "auto_blur") return;
-  if (!dev.connected || dev.demoMode || musicEngine.running) return;
+  if (!dev.connected || dev.demoMode || isLiveRgbActive()) return;
   if (autoSaveInFlight) {
     autoSaveQueued = true;
     return;
@@ -477,7 +498,7 @@ function paintPerKeySlot(uiIndex, erase = false) {
     ? { r: 0, g: 0, b: 0 }
     : { r: state.config.red, g: state.config.green, b: state.config.blue };
   markDirty("customRgb");
-  if (!musicEngine.running) renderRgbPreviewFrame(performance.now());
+  if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
 }
 
 function renderKeyboard() {
@@ -677,7 +698,7 @@ function renderKeyboard() {
   knobEl.innerHTML = `<span>KNOB</span><small>VOL</small>`;
   chassis.appendChild(knobEl);
 
-  if (!musicEngine.running) {
+  if (!isLiveRgbActive()) {
     renderRgbPreviewFrame(performance.now());
   }
 }
@@ -846,7 +867,7 @@ function applySideLedPreview(nowMs = performance.now()) {
 
 function renderRgbPreviewFrame(nowMs) {
   applySideLedPreview(nowMs);
-  if (musicEngine.running || keycapVisuals.size === 0) return;
+  if (isLiveRgbActive() || keycapVisuals.size === 0) return;
 
   // Mute virtual RGB LEDs & case glow in Key Tester so Tested/Pressed/Chatter colors are 100% clear
   if (state.activeTab === "tester") {
@@ -1181,7 +1202,7 @@ function startRgbPreviewLoop() {
   const reducedMotionMq = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
   const tick = (nowMs) => {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
-    if (document.hidden || musicEngine.running || state.activeTab === "tester") return;
+    if (document.hidden || isLiveRgbActive() || state.activeTab === "tester") return;
     const mode = Number(state.config.ledModeHw) || 0;
     const sideAnimated = Boolean(state.sideLed && state.sideLed.brightness > 0 && state.sideLed.mode !== 1 && state.sideLed.mode !== 6 && state.activeTab !== "tester");
     // Skip animation loop cost on purely static modes unless Side LED Rainbow is animating
@@ -2107,6 +2128,108 @@ function renderMusicControls() {
   palSel.value = musicEngine.palette;
 
   updateMusicStatusUI();
+  renderLiveFxControls();
+}
+
+function loadLiveFxSettings() {
+  try {
+    const raw = localStorage.getItem("nt75_livefx_settings");
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved && typeof saved === "object") {
+      if (typeof saved.effect === "string" && LIVE_FX_EFFECTS.some((f) => f.id === saved.effect)) {
+        liveFxEngine.effect = saved.effect;
+      }
+      if (Number.isFinite(saved.speed)) {
+        liveFxEngine.speed = Math.max(0.3, Math.min(3.0, Number(saved.speed)));
+      }
+      if (Number.isFinite(saved.brightness)) {
+        liveFxEngine.brightness = Math.max(0.1, Math.min(1.0, Number(saved.brightness)));
+      }
+      if (typeof saved.useCustomColors === "boolean") {
+        liveFxEngine.useCustomColors = saved.useCustomColors;
+      }
+      if (typeof saved.colorA === "string") {
+        liveFxEngine.colorA = hexToRgbObj(saved.colorA);
+      }
+      if (typeof saved.colorB === "string") {
+        liveFxEngine.colorB = hexToRgbObj(saved.colorB);
+      }
+      if (Number.isFinite(saved.targetFps)) {
+        liveFxEngine.setTargetFps(Number(saved.targetFps));
+      }
+    }
+  } catch (_) {}
+}
+
+function saveLiveFxSettings() {
+  const payload = {
+    effect: liveFxEngine.effect,
+    speed: Number(liveFxEngine.speed.toFixed(1)),
+    brightness: Number(liveFxEngine.brightness.toFixed(2)),
+    useCustomColors: Boolean(liveFxEngine.useCustomColors),
+    colorA: rgbToHex(liveFxEngine.colorA.r, liveFxEngine.colorA.g, liveFxEngine.colorA.b),
+    colorB: rgbToHex(liveFxEngine.colorB.r, liveFxEngine.colorB.g, liveFxEngine.colorB.b),
+    targetFps: liveFxEngine.targetFps,
+  };
+  try {
+    localStorage.setItem("nt75_livefx_settings", JSON.stringify(payload));
+    showToast(t("msgLiveFxSaved"));
+  } catch (_) {
+    showToast(t("msgLiveFxSaveFailed"), true);
+  }
+}
+
+function syncLiveFxControls() {
+  if ($("liveFxEffectSelect")) $("liveFxEffectSelect").value = liveFxEngine.effect;
+  if ($("liveFxSpeed")) {
+    $("liveFxSpeed").value = liveFxEngine.speed.toFixed(1);
+    if ($("liveFxSpeedVal")) $("liveFxSpeedVal").textContent = `${liveFxEngine.speed.toFixed(1)}x`;
+  }
+  if ($("liveFxBrightness")) {
+    const pct = Math.round(liveFxEngine.brightness * 100);
+    $("liveFxBrightness").value = String(pct);
+    if ($("liveFxBrightnessVal")) $("liveFxBrightnessVal").textContent = `${pct}%`;
+  }
+  if ($("liveFxCustomColors")) $("liveFxCustomColors").checked = Boolean(liveFxEngine.useCustomColors);
+  if ($("liveFxColorA")) $("liveFxColorA").value = rgbToHex(liveFxEngine.colorA.r, liveFxEngine.colorA.g, liveFxEngine.colorA.b);
+  if ($("liveFxColorB")) $("liveFxColorB").value = rgbToHex(liveFxEngine.colorB.r, liveFxEngine.colorB.g, liveFxEngine.colorB.b);
+  if ($("liveFxFpsSelect")) $("liveFxFpsSelect").value = String(liveFxEngine.targetFps);
+}
+
+function renderLiveFxControls() {
+  const fxSel = $("liveFxEffectSelect");
+  if (fxSel) {
+    fxSel.innerHTML = "";
+    for (const fx of LIVE_FX_EFFECTS) {
+      const opt = document.createElement("option");
+      opt.value = fx.id;
+      opt.textContent = fx[state.lang] || fx.en;
+      fxSel.appendChild(opt);
+    }
+  }
+  syncLiveFxControls();
+  updateLiveFxStatusUI();
+}
+
+function updateLiveFxStatusUI() {
+  const badge = $("liveFxStatusBadge");
+  const txt = $("liveFxStatusText");
+  const startBtn = $("btnLiveFxStart");
+  const stopBtn = $("btnLiveFxStop");
+  if (!badge || !txt) return;
+  badge.classList.toggle("connected", liveFxEngine.running);
+  if (!liveFxEngine.running) {
+    txt.textContent = t("musicStatusIdle");
+  } else if (!dev.connected || dev.demoMode) {
+    txt.textContent = t("musicStatusScreenOnly");
+  } else if (dev._liveLastError) {
+    txt.textContent = `CMD 0x12: ${dev._liveLastError}`;
+  } else {
+    txt.textContent = t("liveFxStatusRunning");
+  }
+  if (startBtn) startBtn.style.display = liveFxEngine.running ? "none" : "inline-flex";
+  if (stopBtn) stopBtn.style.display = liveFxEngine.running ? "inline-flex" : "none";
 }
 
 function updateMusicStatusUI() {
@@ -2193,6 +2316,7 @@ function applyLiveMusicColorsToDom(colors) {
 }
 
 async function startMusicMode(source) {
+  if (liveFxEngine.running) await stopLiveFxMode(false);
   musicHwReady = false;
   try {
     if (state.config.ledModeHw !== 29) {
@@ -2255,6 +2379,53 @@ async function stopMusicMode(restoreHw = true) {
   }
   renderKeyboard();
   if (wasRunning && restoreHw) showToast(t("msgMusicStopped"));
+}
+
+async function startLiveFxMode() {
+  if (musicEngine.running) await stopMusicMode(false);
+  liveFxHwReady = false;
+  try {
+    if (dev.connected) {
+      await dev.enterMusicMode();
+      liveFxHwReady = true;
+    }
+
+    liveFxEngine.start({
+      onFrame: (colors, shouldSendHw, isHidden) => {
+        if (!isHidden) {
+          applyLiveMusicColorsToDom(colors);
+        }
+        if (shouldSendHw && liveFxHwReady && dev.connected) {
+          dev.writeLiveRgbFrame(colors);
+        }
+      },
+    });
+
+    updateLiveFxStatusUI();
+    showToast(t("msgLiveFxStarted"));
+  } catch (err) {
+    liveFxHwReady = false;
+    liveFxEngine.stop();
+    updateLiveFxStatusUI();
+    showToast(err.message, true);
+  }
+}
+
+async function stopLiveFxMode(showNotice = true) {
+  const wasRunning = liveFxEngine.running;
+  const wasLive = wasRunning || liveFxHwReady;
+  liveFxHwReady = false;
+  liveFxEngine.stop();
+  updateLiveFxStatusUI();
+
+  if (wasLive && dev.connected) {
+    try {
+      await dev.exitMusicMode();
+    } catch (_) {}
+  }
+
+  renderKeyboard();
+  if (wasRunning && showNotice) showToast(t("msgLiveFxStopped"));
 }
 
 /* ==================== MATRIX INSPECTOR ==================== */
@@ -2339,7 +2510,11 @@ async function pullFromDevice() {
   }
 
   syncConfigControls();
+  dirtyFlags.light = false;
+  dirtyFlags.customRgb = false;
+  dirtyFlags.sideLed = false;
   snapshotSavedKeymap();
+  snapshotSavedMacros();
   renderKeyboard();
   renderSelectedKeyPanel();
   renderMatrixInspector();
@@ -2515,12 +2690,14 @@ function importProfileJson(text) {
     state.config.multiColor = li.MultiColor ?? state.config.multiColor;
     state.config.ledModeHw = li.SelectItem ?? state.config.ledModeHw;
     state.config.customGroup = li.CustomGroup ?? state.config.customGroup;
+    dirtyFlags.light = true;
   }
   if (d0.CustomLightMode && Array.isArray(d0.CustomLightMode.LightColorInfo?.[0])) {
     const arr = d0.CustomLightMode.LightColorInfo[0];
     for (let i = 0; i < Math.min(arr.length, TOTAL_UI_SLOTS); i++) {
       state.perKeyColors[i] = { r: arr[i].Red || 0, g: arr[i].Green || 0, b: arr[i].Blue || 0 };
     }
+    dirtyFlags.customRgb = true;
   }
   if (d0.SystemStages) {
     state.config.winLock = Boolean(d0.SystemStages.WinFlag);
@@ -2570,13 +2747,14 @@ function switchLightSubTab(sub) {
   $("light-pane-perkey").style.display = sub === "perkey" ? "flex" : "none";
   $("light-pane-sideled").style.display = sub === "sideled" ? "flex" : "none";
   $("light-pane-music").style.display = sub === "music" ? "flex" : "none";
+  if ($("light-pane-livefx")) $("light-pane-livefx").style.display = sub === "livefx" ? "flex" : "none";
   if (sub === "perkey") {
     state.config.ledModeHw = 20;
     syncConfigControls();
   } else if (sub === "sideled") {
     syncSideLedControls();
   }
-  if (!musicEngine.running) renderKeyboard();
+  if (!isLiveRgbActive()) renderKeyboard();
 }
 
 function switchSysSubTab(sub) {
@@ -2624,6 +2802,7 @@ function wireEvents() {
 
   $("btnDisconnect").addEventListener("click", async () => {
     if (musicEngine.running) await stopMusicMode(false);
+    if (liveFxEngine.running) await stopLiveFxMode(false);
     await dev.disconnect();
     updateConnectionUI();
   });
@@ -2866,6 +3045,7 @@ function wireEvents() {
         renderMacroEditor();
         renderMacroKeyTiles();
       }
+      snapshotSavedMacros();
       showToast(t("msgMacroSaved"));
     } catch (err) {
       showToast(err.message, true);
@@ -2882,12 +3062,15 @@ function wireEvents() {
     if (val !== 29) markDirty("light");
     syncConfigControls();
     if (val === 29) {
+      if (liveFxEngine.running) stopLiveFxMode(false);
       switchLightSubTab("music");
     } else if (val === 20) {
       if (musicEngine.running) stopMusicMode(false);
+      if (liveFxEngine.running) stopLiveFxMode(false);
       switchLightSubTab("perkey");
     } else {
       if (musicEngine.running) stopMusicMode(false);
+      if (liveFxEngine.running) stopLiveFxMode(false);
       renderKeyboard();
     }
   });
@@ -2896,7 +3079,7 @@ function wireEvents() {
     markDirty("light");
     $("brightnessVal").textContent = `${state.config.brightness} / 4`;
     musicEngine.brightnessScale = Math.max(0.25, (state.config.brightness || 4) / 4);
-    if (!musicEngine.running) renderKeyboard();
+    if (!isLiveRgbActive()) renderKeyboard();
   });
   $("lightSpeed").addEventListener("input", (e) => {
     state.config.speed = Number(e.target.value);
@@ -3031,6 +3214,7 @@ function wireEvents() {
   $("btnApplyLight").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running && state.config.ledModeHw !== 29) await stopMusicMode(false);
+    if (liveFxEngine.running) await stopLiveFxMode(false);
     try {
       await dev.writeConfig(state.config);
       dirtyFlags.light = false;
@@ -3042,6 +3226,7 @@ function wireEvents() {
   $("btnFlashCustomRgb").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
+    if (liveFxEngine.running) await stopLiveFxMode(false);
     try {
       state.config.ledModeHw = 20;
       syncConfigControls();
@@ -3070,6 +3255,7 @@ function wireEvents() {
   $("btnApplySideLed").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
+    if (liveFxEngine.running) await stopLiveFxMode(false);
     try {
       await dev.writeSideLed(state.sideLed, state.profileIndex);
       dirtyFlags.sideLed = false;
@@ -3142,6 +3328,60 @@ function wireEvents() {
   $("musicDemoSound").addEventListener("change", (e) => {
     musicEngine.setDemoAudible(e.target.checked);
   });
+
+  // Custom Live FX controls (CMD 0x12 RAM streaming)
+  if ($("btnLiveFxStart")) {
+    $("btnLiveFxStart").addEventListener("click", () => startLiveFxMode());
+  }
+  if ($("btnLiveFxStop")) {
+    $("btnLiveFxStop").addEventListener("click", () => stopLiveFxMode(true));
+  }
+  if ($("btnLiveFxSave")) {
+    $("btnLiveFxSave").addEventListener("click", () => saveLiveFxSettings());
+  }
+  if ($("liveFxEffectSelect")) {
+    $("liveFxEffectSelect").addEventListener("change", (e) => {
+      liveFxEngine.effect = e.target.value;
+    });
+  }
+  if ($("liveFxSpeed")) {
+    $("liveFxSpeed").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      liveFxEngine.speed = v;
+      $("liveFxSpeedVal").textContent = `${v.toFixed(1)}x`;
+    });
+  }
+  if ($("liveFxBrightness")) {
+    $("liveFxBrightness").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      liveFxEngine.brightness = Math.max(0.1, Math.min(1.0, v / 100));
+      $("liveFxBrightnessVal").textContent = `${v}%`;
+    });
+  }
+  if ($("liveFxCustomColors")) {
+    $("liveFxCustomColors").addEventListener("change", (e) => {
+      liveFxEngine.useCustomColors = e.target.checked;
+    });
+  }
+  if ($("liveFxColorA")) {
+    $("liveFxColorA").addEventListener("input", (e) => {
+      liveFxEngine.colorA = hexToRgbObj(e.target.value);
+      liveFxEngine.useCustomColors = true;
+      if ($("liveFxCustomColors")) $("liveFxCustomColors").checked = true;
+    });
+  }
+  if ($("liveFxColorB")) {
+    $("liveFxColorB").addEventListener("input", (e) => {
+      liveFxEngine.colorB = hexToRgbObj(e.target.value);
+      liveFxEngine.useCustomColors = true;
+      if ($("liveFxCustomColors")) $("liveFxCustomColors").checked = true;
+    });
+  }
+  if ($("liveFxFpsSelect")) {
+    $("liveFxFpsSelect").addEventListener("change", (e) => {
+      liveFxEngine.setTargetFps(Number(e.target.value));
+    });
+  }
 
   // Tester controls
   $("testerThreshold").addEventListener("input", (e) => {
@@ -3219,19 +3459,49 @@ function wireEvents() {
   // Global Save / Import / Export / Reset
   $("btnSaveAll").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
+    const hasKeymap = countUnsavedKeys() > 0;
+    const hasMacros = hasUnsavedMacros();
+    const hasCustom = dirtyFlags.customRgb;
+    const hasLight = dirtyFlags.light;
+    const hasSide = dirtyFlags.sideLed;
+
+    if (!hasKeymap && !hasMacros && !hasCustom && !hasLight && !hasSide) {
+      showToast(t("msgNothingToSave"));
+      return;
+    }
+
+    if (musicEngine.running) await stopMusicMode(false);
+    if (liveFxEngine.running) await stopLiveFxMode(false);
+
     try {
-      await dev.writeAllLayers(buildAllHwLayersForFlash());
-      if (state.macros.some((m) => m.events.length > 0)) {
+      if (hasKeymap) {
+        await dev.writeAllLayers(buildAllHwLayersForFlash());
+        snapshotSavedKeymap();
+      }
+      if (hasMacros) {
+        for (const m of state.macros) {
+          if (Array.isArray(m.actions)) {
+            m.events = compileMacroActionsToEvents(m.actions);
+          }
+        }
         await dev.writeMacros(state.macros);
+        snapshotSavedMacros();
       }
-      if (state.config.ledModeHw === 20) {
+      if (hasCustom) {
+        state.config.ledModeHw = 20;
+        syncConfigControls();
         await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
+        await dev.writeConfig(state.config);
+        dirtyFlags.customRgb = false;
+        dirtyFlags.light = false;
+      } else if (hasLight) {
+        await dev.writeConfig(state.config);
+        dirtyFlags.light = false;
       }
-      await dev.writeConfig(state.config);
-      dirtyFlags.light = false;
-      dirtyFlags.customRgb = false;
-      dirtyFlags.sideLed = false;
-      snapshotSavedKeymap();
+      if (hasSide) {
+        await dev.writeSideLed(state.sideLed, state.profileIndex);
+        dirtyFlags.sideLed = false;
+      }
       renderKeyboard();
       showToast(t("msgSavedAll"));
     } catch (err) {
@@ -3758,7 +4028,7 @@ window.addEventListener("keyup", (e) => {
 
 async function runAutoSaveOnBlur() {
   if (saveMode !== "auto_blur") return;
-  if (!dev.connected || dev.demoMode || autoSaveInFlight || musicEngine.running) return;
+  if (!dev.connected || dev.demoMode || autoSaveInFlight || isLiveRgbActive()) return;
   const hasKeymap = countUnsavedKeys() > 0;
   const hasCustom = dirtyFlags.customRgb;
   const hasLight = dirtyFlags.light;
@@ -3841,6 +4111,7 @@ if ("hid" in navigator) {
   navigator.hid.addEventListener("disconnect", async (e) => {
     if (dev.device && e.device === dev.device) {
       if (musicEngine.running) await stopMusicMode(false);
+      if (liveFxEngine.running) await stopLiveFxMode(false);
       await dev.disconnect();
       updateConnectionUI();
     }
@@ -4038,6 +4309,7 @@ function initIdealSliderTicks() {
 
 // Bootstrap
 initDefaults();
+loadLiveFxSettings();
 applyCaseColor(state.caseColor);
 renderModifierChips();
 renderColorSwatches();
@@ -4052,5 +4324,6 @@ tryAutoConnectSavedHid(true);
 
 window.addEventListener("beforeunload", () => {
   if (musicEngine.running) musicEngine.stop();
+  if (liveFxEngine.running) liveFxEngine.stop();
   if (dev.connected && !dev.demoMode) dev.disconnect();
 });

@@ -301,6 +301,7 @@
         <button class="sidebar-item" data-sub="perkey" data-i18n="sideLightPerKey">Tô màu từng phím</button>
         <button class="sidebar-item" data-sub="sideled" data-i18n="sideLightEdge">✨ LED viền</button>
         <button class="sidebar-item" data-sub="music" data-i18n="sideLightMusic">🎵 Nháy theo nhạc</button>
+        <button class="sidebar-item" data-sub="livefx" data-i18n="sideLightLiveFx">⚡ Live FX (Nâng cao)</button>
       </aside>
 
       <div class="via-main">
@@ -492,6 +493,63 @@
             </div>
           </div>
         </div>
+
+        <div id="light-pane-livefx" style="display:none; flex-direction:column; gap:12px;">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 data-i18n="liveFxTitle">Hiệu ứng nâng cao (Live FX — CMD 0x12 RAM)</h3>
+                <p class="muted" data-i18n="liveFxSubtitle">Truyền hiệu ứng động tùy biến trực tiếp vào RAM bàn phím (0 chu kỳ mòn Flash). Chạy mượt cả khi thu nhỏ app xuống khay hệ thống.</p>
+              </div>
+              <span id="liveFxStatusBadge" class="status-pill">
+                <span class="status-dot"></span>
+                <span id="liveFxStatusText" data-i18n="musicStatusIdle">Đang tắt</span>
+              </span>
+            </div>
+
+            <div class="music-controls-bar">
+              <button id="btnLiveFxStart" class="btn btn-primary btn-sm" data-i18n="liveFxBtnStart">▶ Bật Live FX</button>
+              <button id="btnLiveFxStop" class="btn btn-danger btn-sm" style="display:none;" data-i18n="liveFxBtnStop">⏹ Dừng Live FX</button>
+              <button id="btnLiveFxSave" class="btn btn-teal btn-sm" style="margin-left:auto;" data-i18n="liveFxBtnSave">💾 Lưu cấu hình trên app</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="liveFxEffectLabel">Hiệu ứng Live FX:</label>
+            <select id="liveFxEffectSelect" style="min-width:260px;"></select>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="liveFxSpeedLabel">Tốc độ chuyển động:</span> <strong id="liveFxSpeedVal" style="color:var(--via-accent)">1.0x</strong></label>
+            <input id="liveFxSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" data-ideal="1.0" data-ideal-label="1.0x" />
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="liveFxBrightnessLabel">Độ sáng Live FX:</span> <strong id="liveFxBrightnessVal" style="color:var(--via-accent)">100%</strong></label>
+            <input id="liveFxBrightness" type="range" min="10" max="100" step="5" value="100" data-ideal="100" data-ideal-label="100%" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="liveFxColorModeLabel">Tùy chỉnh màu sắc:</label>
+            <div class="rgb-row">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                <input id="liveFxCustomColors" type="checkbox" />
+                <span data-i18n="liveFxUseCustomColors">Dùng 2 màu tự chọn</span>
+              </label>
+              <label class="muted"><span data-i18n="liveFxColorALabel">Màu chính</span> <input id="liveFxColorA" type="color" value="#00ff64" /></label>
+              <label class="muted"><span data-i18n="liveFxColorBLabel">Màu nền</span> <input id="liveFxColorB" type="color" value="#001e55" /></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="musicFpsLabel">Tốc độ khung hình gửi phím (FPS):</label>
+            <select id="liveFxFpsSelect">
+              <option value="15">15 FPS (Nhẹ)</option>
+              <option value="25" selected>25 FPS (Cân bằng)</option>
+              <option value="30">30 FPS (Mượt cao)</option>
+            </select>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -605,6 +663,7 @@
                 <option value="auto_blur" data-i18n="sysSaveModeAutoBlur">⚡ Tự động áp dụng ngay (Auto-Apply)</option>
               </select>
             </div>
+            <div class="alert alert-warn" style="font-size:12px; margin-top:8px;" data-i18n="sysSaveModeWarn">⚠️ Lưu ý: Hạn chế dùng chế độ Tự động áp dụng (Auto-Apply) vì phần cứng chip bàn phím yếu — ghi Flash liên tục dễ gây giật LED và làm mòn bộ nhớ Flash nhanh hơn. Khuyến nghị giữ chế độ Thủ công.</div>
           </div>
 
           <div class="setting-row">

@@ -10,7 +10,7 @@
 <body>
   <!-- TOP VIA HEADER -->
   <header class="via-header">
-    <div class="via-brand">
+    <div class="via-brand" id="brandLogo" style="cursor:pointer; user-select:none;">
       <div class="via-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="5" width="20" height="14" rx="2.5"></rect>
@@ -122,6 +122,11 @@
       <div id="keyboardChassis" class="keyboard-chassis"></div>
     </div>
   </section>
+
+  <!-- DRAGGABLE HORIZONTAL SPLITTER (RESIZE KEYBOARD STAGE VS TABS) -->
+  <div id="stageSplitter" class="via-splitter" role="separator" aria-orientation="horizontal" data-i18n-title="splitterHint" title="Kéo lên/xuống để chỉnh tỉ lệ khung bàn phím (nhấp đúp để đặt lại)">
+    <span class="via-splitter-grip"></span>
+  </div>
 
   <!-- LOWER VIA TWO-COLUMN SPLIT DOCK -->
   <section class="via-dock">
@@ -344,9 +349,30 @@
         <div id="light-pane-perkey" style="display:none; flex-direction:column; gap:12px;">
           <div class="card">
             <h3 data-i18n="customRgbTitle">Tô màu từng phím (Per-Key Custom RGB)</h3>
-            <p class="muted" data-i18n="customRgbHint">Chọn màu cọ vẽ bên dưới, sau đó nhấp trực tiếp vào từng phím trên bàn phím ảo để đổi màu.</p>
+            <p class="muted" data-i18n="customRgbHint">Chọn màu cọ vẽ bên dưới, sau đó nhấp hoặc giữ chuột kéo qua các phím trên bàn phím ảo để tô nhanh.</p>
             <div id="perKeySwatches" class="swatches"></div>
-            <div class="rgb-row">
+            <div class="rgb-row" style="margin-top:4px;">
+              <span class="muted" style="font-size:12px; font-weight:600;" data-i18n="customRgbZonesLabel">Tô nhanh vùng:</span>
+              <button class="btn btn-sm" data-rgb-zone="wasd">WASD</button>
+              <button class="btn btn-sm" data-rgb-zone="arrows" data-i18n="customRgbZoneArrows">Mũi tên</button>
+              <button class="btn btn-sm" data-rgb-zone="frow">F1–F12</button>
+              <button class="btn btn-sm" data-rgb-zone="mods">Modifiers</button>
+              <button class="btn btn-sm" data-rgb-zone="alphas" data-i18n="customRgbZoneAlphas">Phím chữ</button>
+            </div>
+            <div class="rgb-row" style="margin-top:4px; padding-top:8px; border-top:1px solid var(--border);">
+              <span class="muted" style="font-size:12px; font-weight:600;" data-i18n="customRgbGradLabel">Gradient 2 màu:</span>
+              <input id="perKeyGradA" type="color" value="#ff2e63" title="Màu 1" />
+              <span class="muted">→</span>
+              <input id="perKeyGradB" type="color" value="#08d9d6" title="Màu 2" />
+              <select id="perKeyGradDir">
+                <option value="horizontal" data-i18n="gradHorizontal">Ngang (Trái → Phải)</option>
+                <option value="vertical" data-i18n="gradVertical">Dọc (Trên → Dưới)</option>
+                <option value="diagonal" data-i18n="gradDiagonal">Chéo</option>
+                <option value="radial" data-i18n="gradRadial">Tỏa tròn từ tâm</option>
+              </select>
+              <button id="btnApplyPerKeyGrad" class="btn btn-sm btn-teal" data-i18n="customRgbGradApply">Áp dụng Gradient</button>
+            </div>
+            <div class="rgb-row" style="margin-top:4px; padding-top:8px; border-top:1px solid var(--border);">
               <label data-i18n="customRgbGroup">Nhóm lưu:</label>
               <select id="customGroupSelect">
                 <option value="0">Group 1</option>
@@ -454,6 +480,11 @@
           </div>
 
           <div class="setting-row">
+            <label><span data-i18n="musicGainLabel">Thu phóng tín hiệu (Gain):</span> <strong id="musicGainVal" style="color:var(--via-accent)">1.0x</strong></label>
+            <input id="musicGain" type="range" min="0.0" max="2.0" step="0.1" value="1.0" />
+          </div>
+
+          <div class="setting-row">
             <label><span data-i18n="musicSensLabel">Độ nhạy âm thanh:</span> <strong id="musicSensitivityVal" style="color:var(--via-accent)">1.4x</strong></label>
             <input id="musicSensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.4" />
           </div>
@@ -486,7 +517,7 @@
       <aside class="via-sidebar">
         <div class="sidebar-card" style="gap:8px;">
           <strong style="font-size:13px;" data-i18n="testerStatsTitle">Thống kê kiểm tra</strong>
-          <div class="tester-stat-row"><span class="muted" data-i18n="testerTestedLabel">Phím đã nhận:</span><strong id="testerTestedCount" style="color:var(--via-ok)">0 / 81</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="testerTestedLabel">Phím đã nhận:</span><strong id="testerTestedCount" style="color:var(--via-ok)">0 / 108</strong></div>
           <div class="tester-stat-row"><span class="muted" data-i18n="testerTotalPressesLabel">Tổng lượt nhấn:</span><strong id="testerTotalPresses">0</strong></div>
           <div class="tester-stat-row"><span class="muted" data-i18n="testerChatterKeysLabel">Phím bị Double-Click:</span><strong id="testerChatterCount" style="color:var(--via-ok)">0</strong></div>
           <div class="tester-stat-row"><span class="muted" data-i18n="testerMinGapLabel">Khoảng ngắn nhất:</span><strong id="testerMinGap">—</strong></div>
@@ -544,11 +575,55 @@
       <aside class="via-sidebar" id="sysSubTabs">
         <button class="sidebar-item active" data-sub="hw" data-i18n="sideSysHw">Cài đặt phần cứng</button>
         <button class="sidebar-item" data-sub="io" data-i18n="sideSysIo">Lưu / Nhập / Xuất</button>
-        <button class="sidebar-item" data-sub="diag" data-i18n="sideSysDiag">Ma trận & Log HID</button>
+        <button id="btnSysDiagTab" class="sidebar-item" data-sub="diag" data-i18n="sideSysDiag" style="display:none;">Ma trận & Log HID</button>
       </aside>
 
       <div class="via-main">
         <div id="sys-pane-hw" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="card">
+            <h3 data-i18n="sysScaleTitle">Hiển thị & Thu phóng giao diện (Scale)</h3>
+            <p class="muted" data-i18n="sysScaleDesc">Tự động co giãn mô phỏng bàn phím theo màn hình hoặc chỉnh tay tỉ lệ; bạn cũng có thể kéo thanh ngăn cách giữa bàn phím và tab bên dưới lên/xuống.</p>
+            <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-top:6px;">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+                <input id="uiScaleAuto" type="checkbox" checked />
+                <span data-i18n="sysScaleAutoLabel">Tự động vừa màn hình (Auto-fit)</span>
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:8px; font-size:13px; flex:1; min-width:220px;">
+                <span data-i18n="sysScaleManualLabel">Thu phóng:</span>
+                <input id="uiScaleSlider" type="range" min="60" max="130" step="5" value="100" style="flex:1;" />
+                <strong id="uiScaleVal" style="color:var(--via-accent); min-width:44px; text-align:right;">Auto</strong>
+              </label>
+              <button id="btnResetLayout" class="btn btn-sm" data-i18n="sysScaleResetBtn">Đặt lại khung</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="sysOsdTitle">Thông báo nổi Layer OSD (HUD)</h3>
+            <p class="muted" data-i18n="sysOsdDesc">Hiện thanh thông báo nhỏ ~1 giây ở góc màn hình khi chuyển Layer bằng TG0/TG1/TG2 (hỗ trợ cả overlay ngoài ứng dụng trên bản Desktop Electron và mô phỏng ngay trong app).</p>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px;">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+                <input id="osdEnabledChk" type="checkbox" checked />
+                <span data-i18n="sysOsdEnableLabel">Bật thông báo Layer OSD</span>
+              </label>
+              <div style="display:flex; gap:6px; margin-left:auto; flex-wrap:wrap;">
+                <button class="btn btn-sm" data-osd-preview="0" data-i18n="sysOsdTest0">👁️ Thử Layer 0</button>
+                <button class="btn btn-sm" data-osd-preview="1" data-i18n="sysOsdTest1">👁️ Thử Layer 1</button>
+                <button class="btn btn-sm" data-osd-preview="2" data-i18n="sysOsdTest2">👁️ Thử Layer 2</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="sysSaveModeTitle">Chế độ ghi cấu hình xuống bàn phím</h3>
+            <p class="muted" data-i18n="sysSaveModeDesc">Chọn ghi thủ công (bấm nút Lưu) hoặc tự động áp dụng ngay Keymap & LED xuống bàn phím sau mỗi thao tác (tự gom chống spam Flash ~0.45s).</p>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px;">
+              <select id="saveModeSelect" style="min-width:280px;">
+                <option value="manual" data-i18n="sysSaveModeManual">Thủ công (Bấm nút Lưu — Mặc định)</option>
+                <option value="auto_blur" data-i18n="sysSaveModeAutoBlur">⚡ Tự động áp dụng ngay (Auto-Apply)</option>
+              </select>
+            </div>
+          </div>
+
           <div class="setting-row">
             <label data-i18n="sysPollingLabel">Tần số phản hồi (Polling Rate):</label>
             <div style="display:flex; gap:10px; align-items:center;">
@@ -569,9 +644,12 @@
               <div class="fn-guide-item"><kbd>Fn + Win</kbd><span data-i18n="fnGuideWin">Khóa / Mở khóa phím Windows (WinLock)</span></div>
               <div class="fn-guide-item"><kbd>Fn + W</kbd><span data-i18n="fnGuideWasd">Đảo cụm W/A/S/D ↔ 4 phím mũi tên</span></div>
               <div class="fn-guide-item"><kbd>Fn + \</kbd><span data-i18n="fnGuideEffect">Đổi hiệu ứng đèn nền RGB</span></div>
+              <div class="fn-guide-item"><kbd>Fn + PgUp</kbd><span data-i18n="fnGuideModeNext">Chuyển hiệu ứng RGB kế tiếp (Mode +)</span></div>
+              <div class="fn-guide-item"><kbd>Fn + PgDn</kbd><span data-i18n="fnGuideModePrev">Chuyển hiệu ứng RGB trước đó (Mode -)</span></div>
               <div class="fn-guide-item"><kbd>Fn + Del</kbd><span data-i18n="fnGuideColor">Đổi màu đơn sắc / Đa sắc RGB</span></div>
               <div class="fn-guide-item"><kbd>Fn + ↑ / ↓</kbd><span data-i18n="fnGuideBright">Tăng / Giảm độ sáng đèn nền</span></div>
               <div class="fn-guide-item"><kbd>Fn + ← / →</kbd><span data-i18n="fnGuideSpeed">Giảm / Tăng tốc độ hiệu ứng đèn</span></div>
+              <div class="fn-guide-item"><kbd data-i18n="fnGuideKnobKey">Nhấn giữ Knob (3s)</kbd><span data-i18n="fnGuideKnob">Chờ đèn phím Win nhấp nháy để đổi chế độ Núm xoay: Âm lượng ↔ Tăng/giảm độ sáng LED</span></div>
               <div class="fn-guide-item"><kbd data-i18n="fnGuideResetKey">Fn + Esc (giữ 3s)</kbd><span data-i18n="fnGuideReset">Khôi phục mặc định phần cứng</span></div>
             </div>
           </div>
@@ -610,6 +688,14 @@
       </div>
     </div>
   </section>
+
+  <div id="layerOsd" class="layer-osd" aria-live="polite" aria-hidden="true">
+    <span id="layerOsdDot" class="layer-osd-dot"></span>
+    <div class="layer-osd-body">
+      <strong id="layerOsdTitle">LAYER 0</strong>
+      <span id="layerOsdSub">Mặc định</span>
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
   <script type="module" src="./js/app.js"></script>

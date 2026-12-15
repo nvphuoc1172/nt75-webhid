@@ -108,6 +108,7 @@ export class MusicLedEngine {
     // User-tunable settings
     this.style = "spectrum";
     this.palette = "rainbow";
+    this.gain = 1.0;
     this.sensitivity = 1.4;
     this.smoothing = 0.65;
     this.targetFps = 25;
@@ -123,6 +124,7 @@ export class MusicLedEngine {
     this.peaks = new Float32Array(16);
     this.ripples = [];
     this.sparkles = new Map();
+    this.prevColors = new Map();
     this.prevBass = 0;
     this.hueShift = 0;
     this.lastHwSendMs = 0;
@@ -238,6 +240,7 @@ export class MusicLedEngine {
     this.peaks.fill(0);
     this.ripples = [];
     this.sparkles.clear();
+    this.prevColors.clear();
     this.running = true;
     this.lastHwSendMs = 0;
     let lastProcessMs = 0;
@@ -420,9 +423,12 @@ export class MusicLedEngine {
       const rawNorm = sum / (end - start) / 255;
       // Strict noise gate so silence / idle loopback drops cleanly to 0
       const gated = rawNorm <= noiseGate ? 0 : (rawNorm - noiseGate) / (1 - noiseGate);
-      // Slight treble lift + contrast curve for punchy, tall EQ columns
+      // Slight treble lift + contrast curve + user Gain (0.0..2.0) for tunable column/row height
       const lift = 0.92 + (b / 15) * 0.45;
-      const val = gated <= 0 ? 0 : Math.min(1, Math.pow(gated, 1.15) * this.sensitivity * lift);
+      const gainMul = Math.max(0, Math.min(2.0, Number(this.gain) || 0));
+      const val = gated <= 0 || gainMul <= 0
+        ? 0
+        : Math.min(1, Math.pow(gated, 1.15) * this.sensitivity * gainMul * lift);
       this.bands[b] = val < 0.015 ? 0 : val;
       if (this.bands[b] > this.peaks[b]) this.peaks[b] = this.bands[b];
       else this.peaks[b] = Math.max(0, this.peaks[b] - 0.028);
@@ -498,90 +504,126 @@ export class MusicLedEngine {
       }
     }
 
+    // Temporal RGB smoothing factors: fast attack, silky decay controlled by this.smoothing
+    const smoothFactor = Math.max(0.15, Math.min(0.88, this.smoothing * 0.82));
+    const attackAlpha = 1 - smoothFactor * 0.42;
+    const decayAlpha = 1 - smoothFactor;
+
     for (const k of this.keyCoords) {
       let intensity = 0;
       let colorPos = k.nx;
 
       if (this.style === "spectrum") {
-        // Classic NT75 Pro EQ bars: row 5 (bottom) -> row 0 (top), strictly 0 when silent
+        // Classic NT75 Pro EQ bars with fractional row anti-aliasing (no harsh pixel step), strictly 0 when silent
         const level = this.bands[k.col];
-        const rowThreshold = (5 - k.row + 0.35) / 5.35; // > 0 even for bottom row
-        const height = level * 1.15;
-        if (level > 0.02 && height >= rowThreshold) {
-          intensity = Math.min(1, 0.55 + (height - rowThreshold) * 1.8);
+        const rowBottom = (5 - k.row) / 6;
+        const rowStep = 1 / 6;
+        const height = level * 1.12;
+        if (level > 0.015 && height > rowBottom) {
+          const frac = Math.min(1, (height - rowBottom) / rowStep);
+          intensity = Math.pow(frac, 0.78);
         } else {
-          // Soft peak-hold dot
+          // Soft anti-aliased peak-hold dot
           const peakPos = this.peaks[k.col];
-          if (peakPos > 0.12 && Math.abs(rowThreshold - peakPos) < 0.13) {
-            intensity = 0.85;
+          const rowCenter = rowBottom + rowStep * 0.5;
+          const peakDist = Math.abs(rowCenter - peakPos);
+          if (peakPos > 0.1 && peakDist < rowStep * 0.85) {
+            intensity = Math.max(intensity, (1 - peakDist / (rowStep * 0.85)) * 0.8);
           }
         }
-        colorPos = this.palette === "fire" ? rowThreshold : k.nx;
+        colorPos = this.palette === "fire" ? rowBottom + rowStep * 0.5 : (k.nx * 0.85 + (1 - k.ny) * 0.15);
       } else if (this.style === "finger_cols") {
-        // 10-Finger slanted columns: 8 diagonal frequency bars + Spacebar thumb pulse, strictly 0 when silent
+        // 10-Finger slanted columns with fractional row anti-aliasing, strictly 0 when silent
         if (k.fingerCol === 8) {
           const e = bass * 0.85 + avgEnergy * 0.45;
-          intensity = e > 0.03 ? Math.min(1, e) : 0;
+          intensity = e > 0.025 ? Math.min(1, e) : 0;
           colorPos = 0.5;
         } else {
           const b0 = k.fingerCol * 2;
           const b1 = Math.min(15, b0 + 1);
           const level = (this.bands[b0] + this.bands[b1]) * 0.5;
           const maxRow = k.fingerCol === 0 || k.fingerCol === 7 ? 5 : 4;
-          const rowThreshold = (maxRow - k.row + 0.35) / (maxRow + 0.35); // > 0 even for bottom row
-          const height = level * 1.18;
-          if (level > 0.02 && height >= rowThreshold) {
-            intensity = Math.min(1, 0.55 + (height - rowThreshold) * 1.8);
+          const numRows = maxRow + 1;
+          const rowBottom = (maxRow - k.row) / numRows;
+          const rowStep = 1 / numRows;
+          const height = level * 1.12;
+          if (level > 0.015 && height > rowBottom) {
+            const frac = Math.min(1, (height - rowBottom) / rowStep);
+            intensity = Math.pow(frac, 0.78);
           } else {
             const peakPos = Math.max(this.peaks[b0], this.peaks[b1]);
-            if (peakPos > 0.12 && Math.abs(rowThreshold - peakPos) < 0.15) {
-              intensity = 0.85;
+            const rowCenter = rowBottom + rowStep * 0.5;
+            const peakDist = Math.abs(rowCenter - peakPos);
+            if (peakPos > 0.1 && peakDist < rowStep * 0.85) {
+              intensity = Math.max(intensity, (1 - peakDist / (rowStep * 0.85)) * 0.8);
             }
           }
-          colorPos = this.palette === "fire" ? rowThreshold : k.fingerCol / 7;
+          colorPos = this.palette === "fire" ? rowBottom + rowStep * 0.5 : (k.fingerCol / 7) * 0.85 + (1 - k.ny) * 0.15;
         }
       } else if (this.style === "mirror") {
-        // Symmetrical center-out waveform
-        const symDist = Math.abs(k.nx - 0.5) * 2; // 0 at center, 1 at edges
-        const bandIdx = Math.min(15, Math.floor(symDist * 15));
-        const level = this.bands[bandIdx];
-        const vDist = Math.abs(k.ny - 0.5) * 2; // 0 at middle rows, 1 at top/bottom
-        if (level > 0.02 && vDist <= level * 1.2) {
-          intensity = Math.min(1, 0.4 + (level * 1.2 - vDist) * 1.5);
+        // Symmetrical center-out waveform with smooth edge feathering
+        const symDist = Math.abs(k.nx - 0.5) * 2;
+        const bandPos = symDist * 15;
+        const bLo = Math.min(15, Math.floor(bandPos));
+        const bHi = Math.min(15, bLo + 1);
+        const level = this.bands[bLo] + (this.bands[bHi] - this.bands[bLo]) * (bandPos - bLo);
+        const vDist = Math.abs(k.ny - 0.5) * 2;
+        const reach = level * 1.18;
+        if (level > 0.015 && reach > vDist - 0.18) {
+          intensity = Math.max(0, Math.min(1, (reach - vDist + 0.18) / 0.36));
         }
-        colorPos = symDist;
+        colorPos = symDist * 0.82 + (1 - vDist) * 0.18;
       } else if (this.style === "pulse") {
-        // Whole keyboard pulses with bass + slight horizontal wave
+        // Whole keyboard pulses with bass + smooth horizontal hue wave
         const wave = 0.85 + 0.15 * Math.sin(k.nx * Math.PI * 2 + this.hueShift * 0.05);
         const e = (bass * 0.85 + avgEnergy * 0.45) * wave;
-        intensity = e > 0.03 ? Math.min(1, e) : 0;
-        colorPos = (k.nx * 0.5 + bass * 0.5) % 1;
+        intensity = e > 0.025 ? Math.min(1, e) : 0;
+        colorPos = (k.nx * 0.55 + (1 - k.ny) * 0.15 + bass * 0.3) % 1;
       } else if (this.style === "ripple") {
         // Expanding glowing rings from center on beats
         let ringSum = 0;
         for (const rp of this.ripples) {
           const delta = Math.abs(k.dist - rp.r);
-          if (delta < 0.28) {
-            ringSum = Math.max(ringSum, (1 - delta / 0.28) * rp.power);
+          if (delta < 0.34) {
+            ringSum = Math.max(ringSum, (1 - delta / 0.34) * rp.power);
           }
         }
-        const ambient = bass > 0.04 ? bass * 0.22 * (1 - Math.min(1, k.dist * 0.7)) : 0;
+        const ambient = bass > 0.03 ? bass * 0.22 * (1 - Math.min(1, k.dist * 0.7)) : 0;
         intensity = Math.min(1, Math.max(ringSum, ambient));
-        colorPos = Math.min(1, k.dist * 0.8);
+        colorPos = Math.min(1, k.dist * 0.85);
       } else if (this.style === "vu") {
-        // Classic horizontal left-to-right VU bar
-        const vu = avgEnergy > 0.02 ? Math.min(1, avgEnergy * 1.45) : 0;
-        if (vu > 0.03 && k.nx <= vu) {
-          intensity = Math.min(1, 0.55 + (vu - k.nx) * 1.5);
+        // Smooth horizontal left-to-right VU bar with soft leading edge
+        const vu = avgEnergy > 0.015 ? Math.min(1, avgEnergy * 1.45) : 0;
+        const feather = 0.12;
+        if (vu > 0.02 && vu + feather > k.nx) {
+          intensity = Math.max(0, Math.min(1, (vu - k.nx + feather) / (feather * 1.5)));
         }
         colorPos = k.nx;
       } else if (this.style === "sparkle") {
         const sp = this.sparkles.get(k.uiIndex);
-        intensity = sp ? sp.life : (bass > 0.04 ? bass * 0.18 : 0);
+        intensity = sp ? sp.life : (bass > 0.03 ? bass * 0.18 : 0);
         colorPos = sp ? sp.pos : k.nx;
       }
 
-      out[k.uiIndex] = this._paletteColor(colorPos, intensity, k.fingerCol);
+      const target = this._paletteColor(colorPos, intensity, k.fingerCol);
+      const prev = this.prevColors.get(k.uiIndex);
+      if (prev) {
+        const targetLum = target.r + target.g + target.b;
+        const prevLum = prev.r + prev.g + prev.b;
+        const a = targetLum >= prevLum ? attackAlpha : decayAlpha;
+        let nr = prev.r + (target.r - prev.r) * a;
+        let ng = prev.g + (target.g - prev.g) * a;
+        let nb = prev.b + (target.b - prev.b) * a;
+        // Snap cleanly to pure 0 when silent so LEDs turn completely off
+        if (targetLum === 0 && nr < 2 && ng < 2 && nb < 2) {
+          nr = 0; ng = 0; nb = 0;
+        }
+        prev.r = nr; prev.g = ng; prev.b = nb;
+        out[k.uiIndex] = { r: clamp255(nr), g: clamp255(ng), b: clamp255(nb) };
+      } else {
+        this.prevColors.set(k.uiIndex, { r: target.r, g: target.g, b: target.b });
+        out[k.uiIndex] = target;
+      }
     }
 
     return out;

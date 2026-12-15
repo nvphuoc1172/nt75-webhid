@@ -8,6 +8,7 @@ const {
   globalShortcut,
   desktopCapturer,
   ipcMain,
+  screen,
 } = require("electron");
 const fs = require("fs");
 const path = require("path");
@@ -49,9 +50,72 @@ const HID_USAGE_TO_DOM_CODE = {
 const HID_TG_USAGE_TO_LAYER = { 0x6b: 0, 0x6c: 1, 0x6d: 2 };
 
 let mainWindow = null;
+let osdWindow = null;
+let osdHideTimer = null;
 let tray = null;
 let isQuitting = false;
 let rawKeyCaptureMode = { active: false, preventDefault: false };
+
+function showDesktopLayerOsd(layerIdx = 0, subtitle = "") {
+  try {
+    const colors = ["#e05a6d", "#a855f7", "#60a5fa"];
+    const color = colors[layerIdx] || colors[0];
+    const safeSub = String(subtitle || "").replace(/[<>&"]/g, "");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0}
+      html,body{width:100%;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
+      .pill{display:flex;align-items:center;gap:12px;padding:10px 18px 10px 14px;border-radius:12px;background:rgba(20,20,28,0.92);border:1.5px solid ${color};box-shadow:0 8px 24px rgba(0,0,0,0.55);color:#fff}
+      .dot{width:11px;height:11px;border-radius:50%;background:${color};box-shadow:0 0 10px ${color};flex-shrink:0}
+      .txt{display:flex;flex-direction:column;line-height:1.2}
+      .txt strong{font-size:13.5px;letter-spacing:.7px}
+      .txt span{font-size:11.5px;color:#a0a0b2}
+    </style></head><body><div class="pill"><span class="dot"></span><div class="txt"><strong>LAYER ${layerIdx}</strong><span>${safeSub}</span></div></div></body></html>`;
+
+    const wa = screen.getPrimaryDisplay().workArea;
+    const w = 230;
+    const h = 68;
+    const x = Math.round(wa.x + wa.width - w - 24);
+    const y = Math.round(wa.y + wa.height - h - 24);
+
+    if (!osdWindow || osdWindow.isDestroyed()) {
+      osdWindow = new BrowserWindow({
+        width: w,
+        height: h,
+        x,
+        y,
+        frame: false,
+        transparent: true,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        closable: false,
+        focusable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        hasShadow: false,
+        show: false,
+        webPreferences: { contextIsolation: true, nodeIntegration: false },
+      });
+      osdWindow.setIgnoreMouseEvents(true);
+      osdWindow.setAlwaysOnTop(true, "screen-saver");
+    } else {
+      osdWindow.setBounds({ x, y, width: w, height: h });
+    }
+
+    osdWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    osdWindow.showInactive();
+    if (osdHideTimer) clearTimeout(osdHideTimer);
+    osdHideTimer = setTimeout(() => {
+      osdHideTimer = null;
+      if (osdWindow && !osdWindow.isDestroyed()) osdWindow.hide();
+    }, 1250);
+  } catch (_) {}
+}
+
+ipcMain.on("nt75-show-osd", (_event, payload) => {
+  showDesktopLayerOsd(payload && payload.layerIdx, payload && payload.subtitle);
+});
 
 ipcMain.on("nt75-raw-key-mode", (_event, opts) => {
   rawKeyCaptureMode = {
@@ -529,6 +593,11 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  if (osdHideTimer) clearTimeout(osdHideTimer);
+  if (osdWindow && !osdWindow.isDestroyed()) {
+    try { osdWindow.destroy(); } catch (_) {}
+    osdWindow = null;
+  }
   stopLinuxHidrawMonitor();
   try {
     session.defaultSession.clearCache().catch(() => {});

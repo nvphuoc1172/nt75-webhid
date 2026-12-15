@@ -17,4 +17,7 @@ contextBridge.exposeInMainWorld("nt75Desktop", {
     if (typeof callback !== "function") return;
     ipcRenderer.on("nt75-raw-key", (_event, payload) => callback(payload));
   },
+  showLayerOsd(layerIdx, subtitle = "") {
+    ipcRenderer.send("nt75-show-osd", { layerIdx: Number(layerIdx) || 0, subtitle: String(subtitle || "") });
+  },
 });

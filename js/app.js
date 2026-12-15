@@ -3,7 +3,7 @@
  * 100% Direct-to-Hardware (Zero AHK / keyd / background daemons / external calls)
  */
 import { I18N } from "./i18n.js";
-import { NT75_LAYOUT, TOTAL_UI_SLOTS } from "./layout.js";
+import { NT75_LAYOUT, FULL_108_LAYOUT, TOTAL_UI_SLOTS } from "./layout.js";
 import {
   REFERENCE_KEY_TABLE,
   MODIFIERS,
@@ -277,6 +277,10 @@ function applyLanguage() {
     const key = el.getAttribute("data-i18n");
     if (I18N[state.lang][key]) el.textContent = I18N[state.lang][key];
   });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-title");
+    if (I18N[state.lang][key]) el.title = I18N[state.lang][key];
+  });
   $("keyCaptureInput").placeholder = t("pressToCapture");
   $("macroTextInput").placeholder = t("macroTextPlaceholder");
   $("macroKeyCapture").placeholder = t("pressToCapture");
@@ -347,27 +351,41 @@ function applyCaseColor(colorId) {
   }
 }
 
+let lastCaseGlowKey = "";
 function updateTranslucentCaseGlow(sumR, sumG, sumB, litCount, totalCount) {
   const chassis = $("keyboardChassis");
   if (!chassis) return;
   const isMilky = state.caseColor === "milky";
   const isTrans = state.caseColor === "transparent";
   if (!isMilky && !isTrans) {
-    chassis.style.boxShadow = "";
-    chassis.style.backgroundImage = "";
-    chassis.style.borderColor = "";
+    if (lastCaseGlowKey !== "solid") {
+      lastCaseGlowKey = "solid";
+      chassis.style.boxShadow = "";
+      chassis.style.backgroundImage = "";
+      chassis.style.borderColor = "";
+    }
     return;
   }
   if (litCount === 0) {
-    chassis.style.boxShadow = "";
-    chassis.style.backgroundImage = "";
-    chassis.style.borderColor = "";
+    const emptyKey = `${state.caseColor}:0`;
+    if (lastCaseGlowKey !== emptyKey) {
+      lastCaseGlowKey = emptyKey;
+      chassis.style.boxShadow = "";
+      chassis.style.backgroundImage = "";
+      chassis.style.borderColor = "";
+    }
     return;
   }
-  const avgR = Math.round(sumR / litCount);
-  const avgG = Math.round(sumG / litCount);
-  const avgB = Math.round(sumB / litCount);
-  const coverage = Math.min(1, litCount / Math.max(1, totalCount * 0.42));
+  // Quantize RGB (step 4) and coverage (step 5%) to avoid redundant full-chassis repaints
+  const avgR = Math.round(sumR / litCount) & 0xfc;
+  const avgG = Math.round(sumG / litCount) & 0xfc;
+  const avgB = Math.round(sumB / litCount) & 0xfc;
+  const covStep = Math.round(Math.min(1, litCount / Math.max(1, totalCount * 0.42)) * 20);
+  const glowKey = `${state.caseColor}:${avgR},${avgG},${avgB},${covStep}`;
+  if (glowKey === lastCaseGlowKey) return;
+  lastCaseGlowKey = glowKey;
+
+  const coverage = covStep / 20;
   const diffAlpha = (isMilky ? 0.52 : 0.26) * coverage;
   const rimAlpha = (isMilky ? 0.72 : 0.44) * coverage;
   const haloAlpha = (isMilky ? 0.50 : 0.30) * coverage;
@@ -376,17 +394,95 @@ function updateTranslucentCaseGlow(sumR, sumG, sumB, litCount, totalCount) {
     // Higher milky opacity (less see-through) + strong frosted polycarbonate LED diffusion through the case
     chassis.style.backgroundImage =
       `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(${avgR}, ${avgG}, ${avgB}, ${(diffAlpha * 0.48).toFixed(2)}) 58%, rgba(212, 218, 234, 0.64) 100%), ` +
-      `linear-gradient(180deg, rgba(232, 236, 246, 0.72) 0%, rgba(206, 212, 228, 0.66) 100%)`;
+      `linear-gradient(180deg, rgba(232, 236, 246, 0.76) 0%, rgba(206, 212, 228, 0.70) 100%)`;
     chassis.style.borderColor = `rgba(${Math.round(avgR * 0.45 + 140)}, ${Math.round(avgG * 0.45 + 140)}, ${Math.round(avgB * 0.45 + 140)}, 0.85)`;
   } else {
-    chassis.style.backgroundImage = `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(185, 198, 220, 0.16) 75%, rgba(145, 160, 185, 0.12) 100%)`;
+    chassis.style.backgroundImage = `radial-gradient(ellipse at 50% 50%, rgba(${avgR}, ${avgG}, ${avgB}, ${diffAlpha.toFixed(2)}) 0%, rgba(185, 198, 220, 0.18) 75%, rgba(145, 160, 185, 0.14) 100%)`;
     chassis.style.borderColor = "";
   }
   chassis.style.boxShadow =
     `0 22px 48px rgba(0, 0, 0, 0.52), ` +
-    `0 0 ${isMilky ? 42 : 34}px rgba(${avgR}, ${avgG}, ${avgB}, ${haloAlpha.toFixed(2)}), ` +
-    `inset 0 0 ${isMilky ? 48 : 38}px rgba(${avgR}, ${avgG}, ${avgB}, ${rimAlpha.toFixed(2)}), ` +
+    `0 0 ${isMilky ? 40 : 32}px rgba(${avgR}, ${avgG}, ${avgB}, ${haloAlpha.toFixed(2)}), ` +
+    `inset 0 0 ${isMilky ? 44 : 34}px rgba(${avgR}, ${avgG}, ${avgB}, ${rimAlpha.toFixed(2)}), ` +
     `inset 0 1px 0 rgba(255, 255, 255, ${isMilky ? 0.72 : 0.58})`;
+}
+
+const testerKeyEls = new Map();
+let applyUiScaleFn = null;
+let perKeyBrushDragging = false;
+let perKeyBrushErase = false;
+let layerOsdTimer = null;
+let layerOsdEnabled = true;
+let saveMode = "manual";
+let autoSaveInFlight = false;
+let autoSaveTimer = null;
+let autoSaveQueued = false;
+const dirtyFlags = { light: false, customRgb: false, sideLed: false };
+try {
+  const savedOsd = localStorage.getItem("nt75_layer_osd");
+  if (savedOsd !== null) layerOsdEnabled = savedOsd === "1";
+  const savedMode = localStorage.getItem("nt75_save_mode");
+  if (savedMode === "manual" || savedMode === "auto_blur") saveMode = savedMode;
+} catch (_) {}
+
+function scheduleAutoApply(delayMs = 450) {
+  if (saveMode !== "auto_blur") return;
+  if (!dev.connected || dev.demoMode || musicEngine.running) return;
+  if (autoSaveInFlight) {
+    autoSaveQueued = true;
+    return;
+  }
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
+    runAutoSaveOnBlur();
+  }, delayMs);
+}
+
+function markDirty(kind) {
+  if (kind && kind in dirtyFlags) dirtyFlags[kind] = true;
+  scheduleAutoApply(450);
+}
+
+function showLayerOsd(layerIdx, forcePreview = false) {
+  if (!forcePreview && !layerOsdEnabled) return;
+  const idx = Math.max(0, Math.min(2, Number(layerIdx) || 0));
+  const colors = ["#e05a6d", "#a855f7", "#60a5fa"];
+  const subsVi = ["Mặc định (Base)", "Layer phụ 1", "Layer phụ 2"];
+  const subsEn = ["Base Layer", "Layer 1", "Layer 2"];
+  const sub = state.lang === "vi" ? subsVi[idx] : subsEn[idx];
+
+  // Show sleek in-app OSD HUD
+  const el = $("layerOsd");
+  if (el) {
+    el.style.setProperty("--osd-color", colors[idx]);
+    $("layerOsdTitle").textContent = `LAYER ${idx}`;
+    $("layerOsdSub").textContent = sub;
+    el.classList.add("show");
+    if (layerOsdTimer) clearTimeout(layerOsdTimer);
+    layerOsdTimer = setTimeout(() => {
+      layerOsdTimer = null;
+      el.classList.remove("show");
+    }, 1250);
+  }
+
+  // On Electron Desktop, also show the system-wide corner overlay (visible even over games/other apps!)
+  if (window.nt75Desktop && typeof window.nt75Desktop.showLayerOsd === "function") {
+    if (forcePreview || document.hidden || !document.hasFocus()) {
+      window.nt75Desktop.showLayerOsd(idx, sub);
+    }
+  }
+}
+
+window.addEventListener("pointerup", () => { perKeyBrushDragging = false; });
+window.addEventListener("pointercancel", () => { perKeyBrushDragging = false; });
+
+function paintPerKeySlot(uiIndex, erase = false) {
+  state.perKeyColors[uiIndex] = erase
+    ? { r: 0, g: 0, b: 0 }
+    : { r: state.config.red, g: state.config.green, b: state.config.blue };
+  markDirty("customRgb");
+  if (!musicEngine.running) renderRgbPreviewFrame(performance.now());
 }
 
 function renderKeyboard() {
@@ -394,10 +490,49 @@ function renderKeyboard() {
   chassis.dataset.case = state.caseColor || "milky";
   chassis.querySelectorAll(".keycap, .knob-widget").forEach((el) => el.remove());
   keycapVisuals.clear();
+  testerKeyEls.clear();
 
-  const unit = 54;
-  const gap = 4;
-  const pad = 16;
+  if (state.activeTab === "tester") {
+    chassis.classList.add("is-full108");
+    for (const k of FULL_108_LAYOUT) {
+      const el = document.createElement("div");
+      el.className = "keycap";
+      el.dataset.code = k.code;
+      if (k.isAccent) el.classList.add("is-accent");
+      else if (k.isMod) el.classList.add("is-mod");
+
+      el.style.left = `calc(16px + ${k.x} * var(--key-unit))`;
+      el.style.top = `calc(16px + ${k.row} * var(--key-unit))`;
+      el.style.width = `calc(${k.w} * var(--key-unit) - 4px)`;
+      el.style.height = `calc(${k.h || 1} * var(--key-unit) - 4px)`;
+
+      const dish = document.createElement("div");
+      dish.className = "keycap-dish";
+      if (k.shift) {
+        const shiftSpan = document.createElement("div");
+        shiftSpan.className = "keycap-shift";
+        shiftSpan.textContent = k.shift;
+        dish.appendChild(shiftSpan);
+      }
+      const mainSpan = document.createElement("div");
+      mainSpan.className = "keycap-main";
+      mainSpan.textContent = k.label;
+      dish.appendChild(mainSpan);
+      el.appendChild(dish);
+
+      if (testerState.tested.has(k.code)) el.classList.add("test-tested");
+      if (testerState.chatterUi.has(k.code)) el.classList.add("test-chatter");
+      if (testerState.pressedUi.has(k.code)) el.classList.add("test-pressed");
+
+      testerKeyEls.set(k.code, el);
+      chassis.appendChild(el);
+    }
+    updateTranslucentCaseGlow(0, 0, 0, 0, FULL_108_LAYOUT.length);
+    applySideLedPreview();
+    return;
+  }
+
+  chassis.classList.remove("is-full108");
   const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 20;
 
   for (const k of NT75_LAYOUT) {
@@ -436,10 +571,10 @@ function renderKeyboard() {
       if (isBlank) el.classList.add("is-blank");
     }
 
-    el.style.left = `${pad + k.x * unit}px`;
-    el.style.top = `${pad + k.row * unit}px`;
-    el.style.width = `${k.w * unit - gap}px`;
-    el.style.height = `${unit - gap}px`;
+    el.style.left = `calc(16px + ${k.x} * var(--key-unit))`;
+    el.style.top = `calc(16px + ${k.row} * var(--key-unit))`;
+    el.style.width = `calc(${k.w} * var(--key-unit) - 4px)`;
+    el.style.height = `calc(var(--key-unit) - 4px)`;
 
     const dish = document.createElement("div");
     dish.className = "keycap-dish";
@@ -500,18 +635,34 @@ function renderKeyboard() {
       if (testerState.pressedUi.has(k.uiIndex)) el.classList.add("test-pressed");
     }
 
+    el.addEventListener("pointerdown", (e) => {
+      if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+        perKeyBrushDragging = true;
+        perKeyBrushErase = e.button === 2;
+        paintPerKeySlot(k.uiIndex, perKeyBrushErase);
+        e.preventDefault();
+      }
+    });
+
+    el.addEventListener("pointerenter", () => {
+      if (perKeyBrushDragging && state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+        paintPerKeySlot(k.uiIndex, perKeyBrushErase);
+      }
+    });
+
+    el.addEventListener("contextmenu", (e) => {
+      if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+        e.preventDefault();
+      }
+    });
+
     el.addEventListener("click", () => {
       if (state.config.ledModeHw === 7 || state.config.ledModeHw === 8 || state.config.ledModeHw === 9) {
         triggerRgbReactivePulse(k.uiIndex);
       }
       if (state.activeTab === "tester") return;
       if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
-        state.perKeyColors[k.uiIndex] = {
-          r: state.config.red,
-          g: state.config.green,
-          b: state.config.blue,
-        };
-        renderKeyboard();
+        paintPerKeySlot(k.uiIndex, false);
       } else {
         state.selectedTarget = "key";
         state.selectedUiIndex = k.uiIndex;
@@ -634,6 +785,7 @@ function triggerRgbReactivePulse(uiIdx) {
   if (rgbPreviewState.pulses.length > 10) rgbPreviewState.pulses.shift();
 }
 
+let lastSideLedKey = "";
 function applySideLedPreview(nowMs = performance.now()) {
   const chassis = $("keyboardChassis");
   if (!chassis) return;
@@ -641,7 +793,10 @@ function applySideLedPreview(nowMs = performance.now()) {
   const muted = state.activeTab === "tester";
   const isOff = muted || !s || s.brightness === 0 || s.zzccLedMode === 5;
   if (isOff) {
-    chassis.style.setProperty("--side-a", "0");
+    if (lastSideLedKey !== "off") {
+      lastSideLedKey = "off";
+      chassis.style.setProperty("--side-a", "0");
+    }
     return;
   }
 
@@ -653,11 +808,18 @@ function applySideLedPreview(nowMs = performance.now()) {
     const hue = ((nowMs / 1000) * 65 * speedMul) % 360;
     [r, g, b] = hslToRgbTuple(hue, 0.96, 0.56);
   }
+  const qr = (r | 0) & 0xfc;
+  const qg = (g | 0) & 0xfc;
+  const qb = (b | 0) & 0xfc;
   const alpha = Math.max(0.22, Math.min(1, (Number(s.brightness) || 4) / 4));
-  chassis.style.setProperty("--side-r", String(r | 0));
-  chassis.style.setProperty("--side-g", String(g | 0));
-  chassis.style.setProperty("--side-b", String(b | 0));
-  chassis.style.setProperty("--side-a", alpha.toFixed(2));
+  const aStr = alpha.toFixed(2);
+  const sideKey = `${qr},${qg},${qb},${aStr}`;
+  if (sideKey === lastSideLedKey) return;
+  lastSideLedKey = sideKey;
+  chassis.style.setProperty("--side-r", String(qr));
+  chassis.style.setProperty("--side-g", String(qg));
+  chassis.style.setProperty("--side-b", String(qb));
+  chassis.style.setProperty("--side-a", aStr);
 }
 
 function renderRgbPreviewFrame(nowMs) {
@@ -667,11 +829,14 @@ function renderRgbPreviewFrame(nowMs) {
   // Mute virtual RGB LEDs & case glow in Key Tester so Tested/Pressed/Chatter colors are 100% clear
   if (state.activeTab === "tester") {
     for (const vis of keycapVisuals.values()) {
-      vis.led.style.background = "transparent";
-      vis.led.style.opacity = "0";
-      vis.led.style.boxShadow = "none";
-      vis.dish.style.boxShadow = "";
-      vis.el.style.boxShadow = "";
+      if (vis.lastKey !== "off") {
+        vis.lastKey = "off";
+        vis.led.style.background = "transparent";
+        vis.led.style.opacity = "0";
+        vis.led.style.boxShadow = "none";
+        vis.dish.style.boxShadow = "";
+        vis.el.style.boxShadow = "";
+      }
     }
     updateTranslucentCaseGlow(0, 0, 0, 0, keycapVisuals.size);
     return;
@@ -944,46 +1109,46 @@ function renderRgbPreviewFrame(nowMs) {
     }
 
     // Keep pure saturated RGB color (never muddy/brown from multiplying RGB down!)
-    // and modulate LED opacity + luminous halo + under-keycap plate bleed so it pops on all 6 cases.
+    // Quantize RGB + alpha and dirty-check per keycap so unchanged keys never trigger GPU repaints.
     const alpha = Math.max(0, Math.min(1, intensity));
     const maxCh = Math.max(r, g, b);
     if (alpha > 0.04 && maxCh > 8) {
-      // Boost pale/mid colors slightly for crisp emissive LED look
       const boost = maxCh < 220 ? 220 / maxCh : 1;
-      const lr = Math.min(255, Math.round(r * boost));
-      const lg = Math.min(255, Math.round(g * boost));
-      const lb = Math.min(255, Math.round(b * boost));
-      const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
+      const lr = Math.min(255, Math.round(r * boost)) & 0xfc;
+      const lg = Math.min(255, Math.round(g * boost)) & 0xfc;
+      const lb = Math.min(255, Math.round(b * boost)) & 0xfc;
+      const aStep = Math.round(alpha * 20);
+      const keySig = `${lr},${lg},${lb},${aStep},${isPerKeyPainter ? 1 : 0}`;
 
-      vis.led.style.background = `linear-gradient(180deg, ${rgbStr} 0%, ${rgbStr} 55%, rgba(255,255,255,0.45) 100%)`;
-      vis.led.style.opacity = String(Math.min(1, 0.25 + alpha * 0.75));
-      vis.led.style.boxShadow = `0 0 ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(0.55 + alpha * 0.45).toFixed(2)})`;
+      if (vis.lastKey !== keySig) {
+        vis.lastKey = keySig;
+        const aNorm = aStep / 20;
+        const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
 
-      const dishGlowAlpha = (0.18 + alpha * 0.42).toFixed(2);
-      if (isPerKeyPainter) {
-        vis.dish.style.boxShadow = `inset 0 0 0 1.5px rgba(${lr}, ${lg}, ${lb}, ${Math.min(1, 0.4 + alpha * 0.6).toFixed(2)}), inset 0 14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha})`;
-      } else {
-        vis.dish.style.boxShadow = `inset 0 14px 18px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha}), inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.35).toFixed(2)})`;
+        vis.led.style.background = rgbStr;
+        vis.led.style.opacity = String(Math.min(1, 0.28 + aNorm * 0.72));
+        vis.led.style.boxShadow = `0 0 ${Math.round(5 + aNorm * 8)}px rgba(${lr}, ${lg}, ${lb}, ${(0.55 + aNorm * 0.45).toFixed(2)})`;
+
+        const dishGlowAlpha = (0.16 + aNorm * 0.38).toFixed(2);
+        if (isPerKeyPainter) {
+          vis.dish.style.boxShadow = `inset 0 0 0 1.5px rgba(${lr}, ${lg}, ${lb}, ${Math.min(1, 0.4 + aNorm * 0.6).toFixed(2)}), inset 0 12px 16px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha})`;
+        } else {
+          vis.dish.style.boxShadow = `inset 0 12px 16px rgba(${lr}, ${lg}, ${lb}, ${dishGlowAlpha}), inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(aNorm * 0.32).toFixed(2)})`;
+        }
+        if (vis.el.style.boxShadow) vis.el.style.boxShadow = "";
       }
 
-      // Subtle north-facing RGB bleed onto the case/plate (stronger diffusion on Milky & Transparent cases!)
-      if (!vis.el.classList.contains("selected") && !vis.el.classList.contains("fn-trigger")) {
-        const bleedSpread = isTranslucentCase ? Math.round(10 + alpha * 14) : Math.round(6 + alpha * 10);
-        const bleedAlpha = isTranslucentCase ? (alpha * 0.78).toFixed(2) : (alpha * 0.55).toFixed(2);
-        vis.el.style.boxShadow = `0 -2px ${bleedSpread}px rgba(${lr}, ${lg}, ${lb}, ${bleedAlpha})`;
-      } else {
-        vis.el.style.boxShadow = "";
-      }
       glowSumR += lr * alpha;
       glowSumG += lg * alpha;
       glowSumB += lb * alpha;
       glowLit += alpha;
-    } else {
+    } else if (vis.lastKey !== "off") {
+      vis.lastKey = "off";
       vis.led.style.background = "transparent";
       vis.led.style.opacity = "0";
       vis.led.style.boxShadow = "none";
       vis.dish.style.boxShadow = "";
-      vis.el.style.boxShadow = "";
+      if (vis.el.style.boxShadow) vis.el.style.boxShadow = "";
     }
   }
   updateTranslucentCaseGlow(glowSumR, glowSumG, glowSumB, glowLit, keycapVisuals.size);
@@ -991,6 +1156,7 @@ function renderRgbPreviewFrame(nowMs) {
 
 function startRgbPreviewLoop() {
   if (rgbPreviewState.rafId) return;
+  const reducedMotionMq = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
   const tick = (nowMs) => {
     rgbPreviewState.rafId = requestAnimationFrame(tick);
     if (document.hidden || musicEngine.running || state.activeTab === "tester") return;
@@ -998,7 +1164,13 @@ function startRgbPreviewLoop() {
     const sideAnimated = Boolean(state.sideLed && state.sideLed.multiColor && state.sideLed.brightness > 0 && state.sideLed.zzccLedMode !== 5 && state.activeTab !== "tester");
     // Skip animation loop cost on purely static modes unless Side LED Rainbow is animating
     if ((mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) && !sideAnimated) return;
-    if (nowMs - rgbPreviewState.lastFrameMs < 33) return; // ~30 FPS smooth & low CPU
+    // Adaptive FPS: ~24 FPS in Lighting tab, ~12 FPS in Keymap/Macro/System tabs to keep weak GPUs snappy
+    const frameInterval = reducedMotionMq && reducedMotionMq.matches
+      ? 250
+      : state.activeTab === "backlight"
+        ? 42
+        : 85;
+    if (nowMs - rgbPreviewState.lastFrameMs < frameInterval) return;
     rgbPreviewState.lastFrameMs = nowMs;
     if (mode === 6 || mode === 20 || mode === 21 || state.config.brightness === 0) {
       applySideLedPreview(nowMs);
@@ -1193,6 +1365,7 @@ function assignSelectedKey(bytes, markTrns = false, autoAdvance = true) {
   renderSelectedKeyPanel();
   renderMatrixInspector();
   updateUnsavedIndicator();
+  scheduleAutoApply(450);
 }
 
 function assignSelectedKeyTrns() {
@@ -1809,6 +1982,7 @@ function renderColorSwatches() {
       sw.addEventListener("click", () => {
         setRgbFromHex(hex);
         state.config.multiColor = 0;
+        if (boxId === "colorSwatches") markDirty("light");
         syncConfigControls();
         renderKeyboard();
       });
@@ -1829,6 +2003,7 @@ function renderColorSwatches() {
         state.sideLed.green = parseInt(clean.slice(2, 4), 16);
         state.sideLed.blue = parseInt(clean.slice(4, 6), 16);
         state.sideLed.multiColor = 0;
+        markDirty("sideLed");
         syncSideLedControls();
       });
       sideBox.appendChild(sw);
@@ -1989,9 +2164,6 @@ function drawMusicSpectrum(bands, peaks) {
 }
 
 function applyLiveMusicColorsToDom(colors) {
-  let glowSumR = 0, glowSumG = 0, glowSumB = 0, glowLit = 0;
-  const isTranslucentCase = state.caseColor === "milky" || state.caseColor === "transparent";
-
   for (const [uiIdx, vis] of keycapVisuals.entries()) {
     const c = colors[uiIdx];
     if (!c) continue;
@@ -1999,21 +2171,28 @@ function applyLiveMusicColorsToDom(colors) {
     if (maxCh > 6) {
       const alpha = Math.min(1, maxCh / 255);
       const boost = maxCh < 220 ? 220 / maxCh : 1;
-      const lr = Math.min(255, Math.round(c.r * boost));
-      const lg = Math.min(255, Math.round(c.g * boost));
-      const lb = Math.min(255, Math.round(c.b * boost));
-      const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
-      vis.led.style.background = `linear-gradient(180deg, ${rgbStr} 0%, ${rgbStr} 55%, rgba(255,255,255,0.45) 100%)`;
-      vis.led.style.opacity = String(Math.min(1, 0.3 + alpha * 0.7));
-      vis.led.style.boxShadow = `0 0 ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, 0.9)`;
-      vis.dish.style.boxShadow = `inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(0.35 + alpha * 0.5).toFixed(2)}), inset 0 14px 18px rgba(${lr}, ${lg}, ${lb}, ${(0.2 + alpha * 0.4).toFixed(2)})`;
-      vis.el.style.boxShadow = `0 -2px ${Math.round(6 + alpha * 10)}px rgba(${lr}, ${lg}, ${lb}, ${(alpha * 0.55).toFixed(2)})`;
-    } else {
+      const lr = Math.min(255, Math.round(c.r * boost)) & 0xfc;
+      const lg = Math.min(255, Math.round(c.g * boost)) & 0xfc;
+      const lb = Math.min(255, Math.round(c.b * boost)) & 0xfc;
+      const aStep = Math.round(alpha * 20);
+      const keySig = `m:${lr},${lg},${lb},${aStep}`;
+      if (vis.lastKey !== keySig) {
+        vis.lastKey = keySig;
+        const aNorm = aStep / 20;
+        const rgbStr = `rgb(${lr}, ${lg}, ${lb})`;
+        vis.led.style.background = rgbStr;
+        vis.led.style.opacity = String(Math.min(1, 0.3 + aNorm * 0.7));
+        vis.led.style.boxShadow = `0 0 ${Math.round(5 + aNorm * 8)}px rgba(${lr}, ${lg}, ${lb}, 0.9)`;
+        vis.dish.style.boxShadow = `inset 0 0 0 1px rgba(${lr}, ${lg}, ${lb}, ${(0.35 + aNorm * 0.5).toFixed(2)}), inset 0 12px 16px rgba(${lr}, ${lg}, ${lb}, ${(0.2 + aNorm * 0.35).toFixed(2)})`;
+        if (vis.el.style.boxShadow) vis.el.style.boxShadow = "";
+      }
+    } else if (vis.lastKey !== "off") {
+      vis.lastKey = "off";
       vis.led.style.background = "transparent";
       vis.led.style.opacity = "0";
       vis.led.style.boxShadow = "none";
       vis.dish.style.boxShadow = "";
-      vis.el.style.boxShadow = "";
+      if (vis.el.style.boxShadow) vis.el.style.boxShadow = "";
     }
   }
 }
@@ -2376,6 +2555,8 @@ function switchTab(tabName) {
   }
   syncDesktopRawKeyMode();
   renderKeyboard();
+  if (applyUiScaleFn) applyUiScaleFn();
+  if (tabName === "tester") renderKeyTesterUI();
 }
 
 function switchLightSubTab(sub) {
@@ -2693,6 +2874,7 @@ function wireEvents() {
   $("lightModeSelect").addEventListener("change", (e) => {
     const val = Number(e.target.value);
     state.config.ledModeHw = val;
+    if (val !== 29) markDirty("light");
     syncConfigControls();
     if (val === 29) {
       switchLightSubTab("music");
@@ -2706,23 +2888,27 @@ function wireEvents() {
   });
   $("lightBrightness").addEventListener("input", (e) => {
     state.config.brightness = Number(e.target.value);
+    markDirty("light");
     $("brightnessVal").textContent = `${state.config.brightness} / 4`;
     musicEngine.brightnessScale = Math.max(0.25, (state.config.brightness || 4) / 4);
     if (!musicEngine.running) renderKeyboard();
   });
   $("lightSpeed").addEventListener("input", (e) => {
     state.config.speed = Number(e.target.value);
+    markDirty("light");
     $("speedVal").textContent = `${state.config.speed} / 4`;
   });
-  $("dirLR").addEventListener("click", () => { state.config.direction = 0; syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
-  $("dirRL").addEventListener("click", () => { state.config.direction = 1; syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
+  $("dirLR").addEventListener("click", () => { state.config.direction = 0; markDirty("light"); syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
+  $("dirRL").addEventListener("click", () => { state.config.direction = 1; markDirty("light"); syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
   $("lightMultiColor").addEventListener("change", (e) => {
     state.config.multiColor = e.target.checked ? 1 : 0;
+    markDirty("light");
     renderKeyboard();
   });
   $("colorPicker").addEventListener("input", (e) => {
     setRgbFromHex(e.target.value);
     state.config.multiColor = 0;
+    markDirty("light");
     syncConfigControls();
     renderKeyboard();
   });
@@ -2730,14 +2916,16 @@ function wireEvents() {
     $(id).addEventListener("input", (e) => {
       state.config[ch] = Math.max(0, Math.min(255, Number(e.target.value) || 0));
       state.config.multiColor = 0;
+      markDirty("light");
       $("colorPicker").value = rgbToHex(state.config.red, state.config.green, state.config.blue);
       $("lightMultiColor").checked = false;
       renderKeyboard();
     });
   }
-  $("customGroupSelect").addEventListener("change", (e) => { state.config.customGroup = Number(e.target.value); });
+  $("customGroupSelect").addEventListener("change", (e) => { state.config.customGroup = Number(e.target.value); markDirty("customRgb"); });
   $("btnFillAllRgb").addEventListener("click", () => {
     state.config.ledModeHw = 20;
+    markDirty("customRgb");
     for (let i = 0; i < TOTAL_UI_SLOTS; i++) {
       state.perKeyColors[i] = { r: state.config.red, g: state.config.green, b: state.config.blue };
     }
@@ -2746,15 +2934,101 @@ function wireEvents() {
   });
   $("btnClearAllRgb").addEventListener("click", () => {
     state.config.ledModeHw = 20;
+    markDirty("customRgb");
     for (let i = 0; i < TOTAL_UI_SLOTS; i++) state.perKeyColors[i] = { r: 0, g: 0, b: 0 };
     syncConfigControls();
     renderKeyboard();
   });
+
+  // Per-Key RGB Quick Zones (WASD / Arrows / F-Row / Modifiers / Alphas)
+  const PERKEY_ZONES = {
+    wasd: [44, 64, 65, 66],
+    arrows: [96, 113, 114, 115],
+    frow: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    mods: [...MOD_UI_KEYS, ...ACCENT_UI_KEYS],
+    alphas: NT75_LAYOUT.filter((k) => k.row >= 1 && k.row <= 4 && !MOD_UI_KEYS.has(k.uiIndex) && !ACCENT_UI_KEYS.has(k.uiIndex) && k.x < 14).map((k) => k.uiIndex),
+  };
+  document.querySelectorAll("[data-rgb-zone]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const zone = PERKEY_ZONES[btn.dataset.rgbZone];
+      if (!zone) return;
+      state.config.ledModeHw = 20;
+      markDirty("customRgb");
+      for (const uiIdx of zone) {
+        state.perKeyColors[uiIdx] = { r: state.config.red, g: state.config.green, b: state.config.blue };
+      }
+      syncConfigControls();
+      renderRgbPreviewFrame(performance.now());
+    });
+  });
+
+  // Per-Key RGB 2-Color Gradient Generator
+  const btnApplyGrad = $("btnApplyPerKeyGrad");
+  if (btnApplyGrad) {
+    btnApplyGrad.addEventListener("click", () => {
+      const cA = hexToRgbObj($("perKeyGradA").value || "#ff2e63");
+      const cB = hexToRgbObj($("perKeyGradB").value || "#08d9d6");
+      const dir = $("perKeyGradDir").value || "horizontal";
+      state.config.ledModeHw = 20;
+      markDirty("customRgb");
+      for (const k of NT75_LAYOUT) {
+        const nx = Math.max(0, Math.min(1, (k.x + k.w * 0.5) / 16.25));
+        const ny = Math.max(0, Math.min(1, k.row / 5));
+        let tVal = nx;
+        if (dir === "vertical") tVal = ny;
+        else if (dir === "diagonal") tVal = Math.max(0, Math.min(1, (nx + ny) * 0.5));
+        else if (dir === "radial") {
+          const dx = (nx - 0.5) * 2;
+          const dy = (ny - 0.5) * 2;
+          tVal = Math.max(0, Math.min(1, Math.hypot(dx, dy) / 1.15));
+        }
+        state.perKeyColors[k.uiIndex] = {
+          r: Math.round(cA.r + (cB.r - cA.r) * tVal),
+          g: Math.round(cA.g + (cB.g - cA.g) * tVal),
+          b: Math.round(cA.b + (cB.b - cA.b) * tVal),
+        };
+      }
+      syncConfigControls();
+      renderRgbPreviewFrame(performance.now());
+    });
+  }
+
+  // Layer OSD Settings & Interactive Preview Buttons
+  const osdChk = $("osdEnabledChk");
+  if (osdChk) {
+    osdChk.checked = layerOsdEnabled;
+    osdChk.addEventListener("change", () => {
+      layerOsdEnabled = osdChk.checked;
+      try { localStorage.setItem("nt75_layer_osd", layerOsdEnabled ? "1" : "0"); } catch (_) {}
+    });
+  }
+  document.querySelectorAll("[data-osd-preview]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      showLayerOsd(Number(btn.dataset.osdPreview), true);
+    });
+  });
+
+  // Save Mode selector (Manual vs Auto-Save on Window Unfocus / Blur)
+  const applySaveModeUI = () => {
+    document.body.classList.toggle("auto-save-mode", saveMode === "auto_blur");
+  };
+  applySaveModeUI();
+  const saveModeSel = $("saveModeSelect");
+  if (saveModeSel) {
+    saveModeSel.value = saveMode;
+    saveModeSel.addEventListener("change", () => {
+      saveMode = saveModeSel.value === "auto_blur" ? "auto_blur" : "manual";
+      try { localStorage.setItem("nt75_save_mode", saveMode); } catch (_) {}
+      applySaveModeUI();
+    });
+  }
+
   $("btnApplyLight").addEventListener("click", async () => {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running && state.config.ledModeHw !== 29) await stopMusicMode(false);
     try {
       await dev.writeConfig(state.config);
+      dirtyFlags.light = false;
       showToast(t("msgSavedLight"));
     } catch (err) {
       showToast(err.message, true);
@@ -2768,6 +3042,8 @@ function wireEvents() {
       syncConfigControls();
       await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
       await dev.writeConfig(state.config);
+      dirtyFlags.customRgb = false;
+      dirtyFlags.light = false;
       showToast(t("msgSavedCustomRgb"));
     } catch (err) {
       showToast(err.message, true);
@@ -2777,20 +3053,24 @@ function wireEvents() {
   // Side LED (Edge LED — Mode 17) controls
   $("sideLedBrightness").addEventListener("input", (e) => {
     state.sideLed.brightness = Number(e.target.value);
+    markDirty("sideLed");
     $("sideLedBrightnessVal").textContent = `${state.sideLed.brightness} / 4`;
     applySideLedPreview();
   });
   $("sideLedSpeed").addEventListener("input", (e) => {
     state.sideLed.speed = Number(e.target.value);
+    markDirty("sideLed");
     $("sideLedSpeedVal").textContent = `${state.sideLed.speed} / 4`;
     applySideLedPreview();
   });
   $("sideLedMultiColor").addEventListener("change", (e) => {
     state.sideLed.multiColor = e.target.checked ? 1 : 0;
+    markDirty("sideLed");
     applySideLedPreview();
   });
   $("sideLedZzccMode").addEventListener("change", (e) => {
     state.sideLed.zzccLedMode = Number(e.target.value) || 0;
+    markDirty("sideLed");
     applySideLedPreview();
   });
   $("sideLedColorPicker").addEventListener("input", (e) => {
@@ -2800,6 +3080,7 @@ function wireEvents() {
       state.sideLed.green = parseInt(clean.slice(2, 4), 16);
       state.sideLed.blue = parseInt(clean.slice(4, 6), 16);
       state.sideLed.multiColor = 0;
+      markDirty("sideLed");
       syncSideLedControls();
     }
   });
@@ -2807,6 +3088,7 @@ function wireEvents() {
     $(id).addEventListener("input", (e) => {
       state.sideLed[ch] = Math.max(0, Math.min(255, Number(e.target.value) || 0));
       state.sideLed.multiColor = 0;
+      markDirty("sideLed");
       $("sideLedColorPicker").value = rgbToHex(state.sideLed.red, state.sideLed.green, state.sideLed.blue);
       $("sideLedMultiColor").checked = false;
       applySideLedPreview();
@@ -2828,6 +3110,7 @@ function wireEvents() {
         zzccLedMode: state.sideLed.zzccLedMode,
       };
       await dev.writeConfig(sideCfg);
+      dirtyFlags.sideLed = false;
       showToast(t("msgSavedSideLed"));
     } catch (err) {
       showToast(err.message, true);
@@ -2863,6 +3146,24 @@ function wireEvents() {
   $("musicBgOff").addEventListener("change", (e) => {
     musicEngine.bgOff = e.target.checked;
   });
+  const gainInp = $("musicGain");
+  if (gainInp) {
+    try {
+      const savedGain = parseFloat(localStorage.getItem("nt75_music_gain"));
+      if (Number.isFinite(savedGain)) {
+        const clamped = Math.max(0, Math.min(2.0, Math.round(savedGain * 10) / 10));
+        musicEngine.gain = clamped;
+        gainInp.value = clamped.toFixed(1);
+        $("musicGainVal").textContent = `${clamped.toFixed(1)}x`;
+      }
+    } catch (_) {}
+    gainInp.addEventListener("input", (e) => {
+      const v = Math.max(0, Math.min(2.0, Math.round(Number(e.target.value) * 10) / 10));
+      musicEngine.gain = v;
+      $("musicGainVal").textContent = `${v.toFixed(1)}x`;
+      try { localStorage.setItem("nt75_music_gain", v.toFixed(1)); } catch (_) {}
+    });
+  }
   $("musicSensitivity").addEventListener("input", (e) => {
     const v = Number(e.target.value);
     musicEngine.sensitivity = v;
@@ -2895,6 +3196,40 @@ function wireEvents() {
   $("btnTesterReset").addEventListener("click", () => resetKeyTester());
 
   // System sidebar & controls
+  // Hidden Debug Mode Easter Egg: click NT75 Logo 10 times to unlock Matrix & HID Log
+  const brandLogo = $("brandLogo");
+  const diagTabBtn = $("btnSysDiagTab");
+  let debugModeEnabled = false;
+  try {
+    debugModeEnabled = sessionStorage.getItem("nt75_debug_mode") === "1";
+  } catch (_) {}
+  if (diagTabBtn) diagTabBtn.style.display = debugModeEnabled ? "" : "none";
+
+  if (brandLogo) {
+    let logoClicks = 0;
+    let logoClickTimer = null;
+    brandLogo.addEventListener("click", () => {
+      logoClicks += 1;
+      if (logoClickTimer) clearTimeout(logoClickTimer);
+      logoClickTimer = setTimeout(() => { logoClicks = 0; }, 2500);
+
+      if (logoClicks >= 10) {
+        logoClicks = 0;
+        clearTimeout(logoClickTimer);
+        debugModeEnabled = !debugModeEnabled;
+        try { sessionStorage.setItem("nt75_debug_mode", debugModeEnabled ? "1" : "0"); } catch (_) {}
+        if (diagTabBtn) diagTabBtn.style.display = debugModeEnabled ? "" : "none";
+        if (!debugModeEnabled && state.activeSysSub === "diag") {
+          setSysSub("hw");
+        }
+        showToast(debugModeEnabled ? t("msgDebugEnabled") : t("msgDebugDisabled"));
+      } else if (!debugModeEnabled && logoClicks >= 7) {
+        const left = 10 - logoClicks;
+        showToast(t("msgDebugStepsLeft").replace("{n}", String(left)));
+      }
+    });
+  }
+
   $("sysSubTabs").querySelectorAll(".sidebar-item").forEach((btn) => {
     btn.addEventListener("click", () => switchSysSubTab(btn.dataset.sub));
   });
@@ -2931,6 +3266,9 @@ function wireEvents() {
         await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
       }
       await dev.writeConfig(state.config);
+      dirtyFlags.light = false;
+      dirtyFlags.customRgb = false;
+      dirtyFlags.sideLed = false;
       snapshotSavedKeymap();
       renderKeyboard();
       showToast(t("msgSavedAll"));
@@ -2999,6 +3337,7 @@ async function handleTgLayerSwitch(targetLayer) {
   const nextLayer = targetLayer === 0 ? 0 : activeHwLayer === targetLayer ? 0 : targetLayer;
   activeHwLayer = nextLayer;
   setActiveLayer(nextLayer);
+  showLayerOsd(nextLayer, false);
   try {
     if (dev.connected) {
       dev.log("SYS", `TG${targetLayer} → Layer ${nextLayer}`);
@@ -3069,7 +3408,9 @@ const testerState = {
   minGapMs: null,
 };
 
-function playTesterKeySound(isChatter = false) {
+const PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+
+function playTesterKeySound(isChatter = false, code = "") {
   if (!testerState.soundEnabled) return;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -3081,30 +3422,71 @@ function playTesterKeySound(isChatter = false) {
     if (ctx.state === "suspended") ctx.resume();
     const now = ctx.currentTime;
 
+    if (isChatter) {
+      // Unmistakable fun cartoon double-bonk warning for switch chatter / double-click
+      const freqs = [
+        [940, 420, 0],
+        [780, 290, 0.065],
+      ];
+      for (const [f0, f1, off] of freqs) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(f0, now + off);
+        osc.frequency.exponentialRampToValueAtTime(f1, now + off + 0.06);
+        gain.gain.setValueAtTime(0.14, now + off);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + off + 0.075);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + off);
+        osc.stop(now + off + 0.08);
+      }
+      return;
+    }
+
+    // Playful marimba/bubble pop pitched along a C-major pentatonic scale across the keyboard
+    const fullKey = FULL_108_BY_CODE.get(code);
+    let noteHz = 659.25;
+    if (code === "Space") {
+      noteHz = 261.63; // Warm low thock-pop for Spacebar
+    } else if (code === "Backspace" || code === "Delete") {
+      noteHz = 392.0; // Quick descending bloop
+    } else if (fullKey) {
+      const idx = Math.max(0, Math.min(PENTATONIC_HZ.length - 1, Math.floor((fullKey.x / 22.5) * PENTATONIC_HZ.length)));
+      noteHz = PENTATONIC_HZ[idx];
+    }
+
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    if (isChatter) {
-      // Distinct double-click warning beep
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.setValueAtTime(660, now + 0.045);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
+    osc.type = "triangle";
+    if (code === "Backspace" || code === "Delete") {
+      osc.frequency.setValueAtTime(noteHz * 1.18, now);
+      osc.frequency.exponentialRampToValueAtTime(noteHz * 0.72, now + 0.065);
     } else {
-      // Crisp tactile keycap click
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(160, now + 0.032);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.04);
+      osc.frequency.setValueAtTime(noteHz * 0.92, now);
+      osc.frequency.exponentialRampToValueAtTime(noteHz, now + 0.015);
+      osc.frequency.exponentialRampToValueAtTime(noteHz * 1.04, now + 0.075);
+    }
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.15, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+
+    // Extra cheerful harmonic ding on Enter / NumpadEnter
+    if (code === "Enter" || code === "NumpadEnter") {
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      osc2.type = "sine";
+      osc2.frequency.setValueAtTime(noteHz * 1.5, now + 0.02);
+      gain2.gain.setValueAtTime(0.11, now + 0.02);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc2.connect(gain2);
+      gain2.connect(ctx.destination);
+      osc2.start(now + 0.02);
+      osc2.stop(now + 0.15);
     }
   } catch (_) {}
 }
@@ -3122,7 +3504,7 @@ function resetKeyTester() {
 }
 
 function renderKeyTesterUI(newHistoryItem = null) {
-  $("testerTestedCount").textContent = `${testerState.tested.size} / 81`;
+  $("testerTestedCount").textContent = `${testerState.tested.size} / ${FULL_108_LAYOUT.length}`;
   $("testerTotalPresses").textContent = String(testerState.totalPresses);
 
   const chatterEntries = [...testerState.keyStats.values()].filter((s) => s.chatterCount > 0);
@@ -3187,6 +3569,8 @@ function renderKeyTesterUI(newHistoryItem = null) {
   }
 }
 
+const FULL_108_BY_CODE = new Map(FULL_108_LAYOUT.map((k) => [k.code, k]));
+
 function processKeyTesterDown(rawCode, rawKey, isRepeat = false) {
   if (state.activeTab !== "tester") return;
   if (isRepeat) return;
@@ -3194,13 +3578,12 @@ function processKeyTesterDown(rawCode, rawKey, isRepeat = false) {
   const now = performance.now();
   const code = rawCode || rawKey;
   if (!code) return;
-  const uiIdx = DOM_CODE_TO_UI[code];
-  const layoutKey = uiIdx !== undefined ? NT75_LAYOUT.find((k) => k.uiIndex === uiIdx) : null;
-  const label = layoutKey ? layoutKey.label : code;
+  const fullKey = FULL_108_BY_CODE.get(code);
+  const label = fullKey ? fullKey.label : code;
 
   let st = testerState.keyStats.get(code);
   if (!st) {
-    st = { label, uiIndex: uiIdx, presses: 0, lastDown: null, lastUp: null, chatterCount: 0, minGapMs: null };
+    st = { label, code, presses: 0, lastDown: null, lastUp: null, chatterCount: 0, minGapMs: null };
     testerState.keyStats.set(code, st);
   }
 
@@ -3216,7 +3599,7 @@ function processKeyTesterDown(rawCode, rawKey, isRepeat = false) {
     if (gapMs < testerState.thresholdMs) {
       isChatter = true;
       st.chatterCount++;
-      if (uiIdx !== undefined) testerState.chatterUi.add(uiIdx);
+      testerState.chatterUi.add(code);
     }
   }
 
@@ -3224,20 +3607,20 @@ function processKeyTesterDown(rawCode, rawKey, isRepeat = false) {
   st.lastDown = now;
   testerState.totalPresses++;
 
-  if (uiIdx !== undefined) {
-    testerState.tested.add(uiIdx);
-    testerState.pressedUi.add(uiIdx);
-    const vis = keycapVisuals.get(uiIdx);
-    if (vis && vis.el) {
-      vis.el.classList.add("test-tested", "test-pressed");
-      if (isChatter) vis.el.classList.add("test-chatter");
-    }
+  if (fullKey) {
+    testerState.tested.add(code);
+  }
+  testerState.pressedUi.add(code);
+  const el = testerKeyEls.get(code);
+  if (el) {
+    el.classList.add("test-tested", "test-pressed");
+    if (isChatter) el.classList.add("test-chatter");
   }
 
   const historyItem = { label, code, gapMs, isChatter };
   testerState.history.unshift(historyItem);
   if (testerState.history.length > 48) testerState.history.pop();
-  playTesterKeySound(isChatter);
+  playTesterKeySound(isChatter, code);
   renderKeyTesterUI(historyItem);
 }
 
@@ -3249,12 +3632,9 @@ function processKeyTesterUp(rawCode, rawKey) {
   const st = testerState.keyStats.get(code);
   if (st) st.lastUp = now;
 
-  const uiIdx = DOM_CODE_TO_UI[code];
-  if (uiIdx !== undefined) {
-    testerState.pressedUi.delete(uiIdx);
-    const vis = keycapVisuals.get(uiIdx);
-    if (vis && vis.el) vis.el.classList.remove("test-pressed");
-  }
+  testerState.pressedUi.delete(code);
+  const el = testerKeyEls.get(code);
+  if (el) el.classList.remove("test-pressed");
 }
 
 // Cross-source deduplicator ("hidraw" vs "electron" before-input-event vs "dom"):
@@ -3414,8 +3794,78 @@ window.addEventListener("keyup", (e) => {
   dispatchCapturedKey(e.code, e.key, true, false, "dom");
 }, true);
 
+async function runAutoSaveOnBlur() {
+  if (saveMode !== "auto_blur") return;
+  if (!dev.connected || dev.demoMode || autoSaveInFlight || musicEngine.running) return;
+  const hasKeymap = countUnsavedKeys() > 0;
+  const hasCustom = dirtyFlags.customRgb;
+  const hasLight = dirtyFlags.light;
+  const hasSide = dirtyFlags.sideLed;
+  if (!hasKeymap && !hasCustom && !hasLight && !hasSide) return;
+
+  autoSaveInFlight = true;
+  try {
+    if (hasKeymap) {
+      await dev.writeAllLayers(buildAllHwLayersForFlash());
+      snapshotSavedKeymap();
+      renderKeyboard();
+    }
+    if (hasCustom) {
+      state.config.ledModeHw = 20;
+      syncConfigControls();
+      await dev.writeCustomRgb(state.perKeyColors, state.config.customGroup || 0);
+      await dev.writeConfig(state.config);
+      dirtyFlags.customRgb = false;
+      dirtyFlags.light = false;
+    } else if (hasLight) {
+      await dev.writeConfig(state.config);
+      dirtyFlags.light = false;
+    }
+    if (hasSide) {
+      const sideCfg = {
+        ...state.config,
+        ledModeHw: 17,
+        brightness: state.sideLed.brightness,
+        speed: state.sideLed.speed,
+        multiColor: state.sideLed.multiColor,
+        red: state.sideLed.red,
+        green: state.sideLed.green,
+        blue: state.sideLed.blue,
+        zzccLedMode: state.sideLed.zzccLedMode,
+      };
+      await dev.writeConfig(sideCfg);
+      dirtyFlags.sideLed = false;
+    }
+    dev.log("SYS", "Auto-Save on Blur completed");
+    showToast(t("msgAutoSavedBlur"));
+  } catch (err) {
+    dev.log("SYS", `Auto-Save error: ${err.message}`);
+  } finally {
+    autoSaveInFlight = false;
+    if (autoSaveQueued) {
+      autoSaveQueued = false;
+      scheduleAutoApply(250);
+    }
+  }
+}
+
 window.addEventListener("blur", () => {
   rawHeldModCodes.clear();
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  runAutoSaveOnBlur();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    runAutoSaveOnBlur();
+  }
 });
 
 // Global Auto-Connect to previously authorized NT75 HID device
@@ -3446,6 +3896,156 @@ if ("hid" in navigator) {
   });
 }
 
+// Resizable Stage Splitter + Auto-fit / Manual UI Scale
+function initLayoutScaleAndSplitter() {
+  const stage = document.querySelector(".via-stage");
+  const splitter = $("stageSplitter");
+  const autoChk = $("uiScaleAuto");
+  const scaleSlider = $("uiScaleSlider");
+  const scaleVal = $("uiScaleVal");
+  const resetBtn = $("btnResetLayout");
+
+  let isAuto = true;
+  let manualPct = 100;
+  let customStageH = null;
+
+  try {
+    const savedAuto = localStorage.getItem("nt75_ui_scale_auto");
+    if (savedAuto !== null) isAuto = savedAuto === "1";
+    const savedPct = parseInt(localStorage.getItem("nt75_ui_scale"), 10);
+    if (Number.isFinite(savedPct) && savedPct >= 60 && savedPct <= 130) manualPct = savedPct;
+    const savedH = parseInt(localStorage.getItem("nt75_stage_height"), 10);
+    if (Number.isFinite(savedH) && savedH >= 150) customStageH = savedH;
+  } catch (_) {}
+
+  const applyScale = () => {
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const maxStageH = Math.max(200, Math.round(vh * 0.72));
+
+    if (stage) {
+      if (customStageH !== null) {
+        const clampedH = Math.max(150, Math.min(maxStageH, customStageH));
+        stage.style.height = `${clampedH}px`;
+      } else {
+        stage.style.height = "";
+      }
+    }
+
+    let keyUnit;
+    const cols = state.activeTab === "tester" ? 22.5 : 16.25;
+    if (isAuto) {
+      // Fit cleanly inside viewport width AND available stage height (prevents clipping on 1366x768 / 150% DPI & 108-key tester)
+      const availW = Math.max(480, vw - 96);
+      const targetStageH = customStageH !== null ? Math.min(maxStageH, customStageH) : Math.round(vh * 0.48);
+      const availH = Math.max(120, targetStageH - 92);
+      const unitByW = (availW - 32) / cols;
+      const unitByH = (availH - 32) / 6.0;
+      keyUnit = Math.max(24, Math.min(56, Math.floor(Math.min(unitByW, unitByH))));
+    } else {
+      const baseUnit = state.activeTab === "tester" ? 44 : 54;
+      keyUnit = Math.max(24, Math.min(72, Math.round(baseUnit * (manualPct / 100))));
+    }
+
+    document.documentElement.style.setProperty("--key-unit", `${keyUnit}px`);
+    if (autoChk) autoChk.checked = isAuto;
+    if (scaleSlider) {
+      scaleSlider.value = String(manualPct);
+      scaleSlider.disabled = isAuto;
+    }
+    if (scaleVal) {
+      scaleVal.textContent = isAuto ? `Auto (${Math.round((keyUnit / 54) * 100)}%)` : `${manualPct}%`;
+    }
+  };
+  applyUiScaleFn = applyScale;
+
+  if (autoChk) {
+    autoChk.addEventListener("change", () => {
+      isAuto = autoChk.checked;
+      try { localStorage.setItem("nt75_ui_scale_auto", isAuto ? "1" : "0"); } catch (_) {}
+      applyScale();
+    });
+  }
+
+  if (scaleSlider) {
+    scaleSlider.addEventListener("input", () => {
+      isAuto = false;
+      manualPct = Number(scaleSlider.value) || 100;
+      try {
+        localStorage.setItem("nt75_ui_scale_auto", "0");
+        localStorage.setItem("nt75_ui_scale", String(manualPct));
+      } catch (_) {}
+      applyScale();
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      isAuto = true;
+      manualPct = 100;
+      customStageH = null;
+      try {
+        localStorage.removeItem("nt75_ui_scale_auto");
+        localStorage.removeItem("nt75_ui_scale");
+        localStorage.removeItem("nt75_stage_height");
+      } catch (_) {}
+      applyScale();
+    });
+  }
+
+  if (splitter && stage) {
+    let dragging = false;
+    let startY = 0;
+    let startH = 0;
+
+    splitter.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      startY = e.clientY;
+      startH = stage.getBoundingClientRect().height;
+      splitter.classList.add("dragging");
+      try { splitter.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+    });
+
+    splitter.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const vh = window.innerHeight || 800;
+      const nextH = Math.max(150, Math.min(Math.round(vh * 0.72), Math.round(startH + (e.clientY - startY))));
+      customStageH = nextH;
+      applyScale();
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      splitter.classList.remove("dragging");
+      try { splitter.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (customStageH !== null) {
+        try { localStorage.setItem("nt75_stage_height", String(customStageH)); } catch (_) {}
+      }
+    };
+    splitter.addEventListener("pointerup", endDrag);
+    splitter.addEventListener("pointercancel", endDrag);
+
+    splitter.addEventListener("dblclick", () => {
+      customStageH = null;
+      try { localStorage.removeItem("nt75_stage_height"); } catch (_) {}
+      applyScale();
+    });
+  }
+
+  let resizeRaf = 0;
+  window.addEventListener("resize", () => {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      applyScale();
+    });
+  });
+
+  applyScale();
+}
+
 // Bootstrap
 initDefaults();
 applyCaseColor(state.caseColor);
@@ -3454,6 +4054,7 @@ renderColorSwatches();
 syncConfigControls();
 wireEvents();
 applyLanguage();
+initLayoutScaleAndSplitter();
 renderMatrixInspector();
 startRgbPreviewLoop();
 tryAutoConnectSavedHid(true);

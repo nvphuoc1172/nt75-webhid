@@ -26,7 +26,16 @@ import {
   formatHexBytes,
   describeKeycode,
 } from "./keycodes.js";
-import { NT75Device } from "./protocol.js";
+import { NT75Device, NT75_FILTERS } from "./protocol.js";
+import {
+  F75Device,
+  F75_FILTERS,
+  F75_LAYOUT,
+  F75_SCREEN_W,
+  F75_SCREEN_H,
+  F75_MAX_GIF_FRAMES,
+  encodeRgbaToRgb565BE,
+} from "./protocol_f75.js";
 import { MusicLedEngine, MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
 
 const DOM_CODE_TO_HID = {
@@ -179,9 +188,16 @@ const dev = new NT75Device((entry) => {
   if (hidLogEl.children.length > 200) hidLogEl.removeChild(hidLogEl.firstChild);
   hidLogEl.scrollTop = hidLogEl.scrollHeight;
 });
+const f75Dev = new F75Device((dir, msg) => dev.log(dir, msg));
 
-function t(key) {
-  return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+function t(key, vars = null) {
+  let str = (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+  if (vars && typeof str === "string") {
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return str;
 }
 
 let toastTimer = null;
@@ -303,23 +319,52 @@ function updateConnectionUI() {
   const txt = $("statusText");
   pill.classList.remove("connected", "demo");
 
+  const modelSel = $("deviceModelSelect");
+  const screenNav = $("navScreenBtn");
+  const wirelessWarn = $("screenWirelessWarn");
+  const isF75Wireless = Boolean(f75Dev.connected && f75Dev.device && f75Dev.device.productId === 0x0150);
+
   if (dev.demoMode) {
     pill.classList.add("demo");
     txt.textContent = t("statusDemo");
     $("btnConnect").style.display = "inline-flex";
     $("btnDemo").style.display = "none";
     $("btnDisconnect").style.display = "inline-flex";
+    if (modelSel) modelSel.style.display = "";
+  } else if (f75Dev.connected) {
+    pill.classList.add("connected");
+    txt.textContent = `${t("statusConnected")}: F-englingdu F75${isF75Wireless ? " (2.4G)" : " (USB)"}`;
+    $("btnConnect").style.display = "none";
+    $("btnDemo").style.display = "none";
+    $("btnDisconnect").style.display = "inline-flex";
+    if (modelSel) modelSel.style.display = "none";
+    if (screenNav) screenNav.style.display = "";
   } else if (dev.connected) {
     pill.classList.add("connected");
     txt.textContent = `${t("statusConnected")}: ${dev.productName}`;
     $("btnConnect").style.display = "none";
     $("btnDemo").style.display = "none";
     $("btnDisconnect").style.display = "inline-flex";
+    // Strictly hide F75 TFT Screen tab & model switcher whenever NT75 or any non-F75 board is connected
+    if (modelSel) modelSel.style.display = "none";
+    if (screenNav) screenNav.style.display = "none";
+    if (state.deviceModel !== "nt75") {
+      state.deviceModel = "nt75";
+      if (state.activeTab === "screen") switchTab("keymap");
+      renderKeyboard();
+    }
   } else {
     txt.textContent = t("statusDisconnected");
     $("btnConnect").style.display = "inline-flex";
     $("btnDemo").style.display = "inline-flex";
     $("btnDisconnect").style.display = "none";
+    if (modelSel) modelSel.style.display = "";
+    if (screenNav) screenNav.style.display = state.deviceModel === "f75" ? "" : "none";
+  }
+
+  if (wirelessWarn) wirelessWarn.style.display = isF75Wireless ? "block" : "none";
+  if ($("btnScreenUpload") && !tftState.uploading) {
+    $("btnScreenUpload").disabled = isF75Wireless || tftState.encodedFrames.length === 0;
   }
 }
 
@@ -427,7 +472,8 @@ try {
 
 function scheduleAutoApply(delayMs = 450) {
   if (saveMode !== "auto_blur") return;
-  if (!dev.connected || dev.demoMode || musicEngine.running) return;
+  // Never auto-flash Keymap/LED to F75 (safe mode: only NT75 supports verified Auto-Apply)
+  if (!dev.connected || dev.demoMode || f75Dev.connected || musicEngine.running) return;
   if (autoSaveInFlight) {
     autoSaveQueued = true;
     return;
@@ -488,12 +534,13 @@ function paintPerKeySlot(uiIndex, erase = false) {
 function renderKeyboard() {
   const chassis = $("keyboardChassis");
   chassis.dataset.case = state.caseColor || "milky";
-  chassis.querySelectorAll(".keycap, .knob-widget").forEach((el) => el.remove());
+  chassis.querySelectorAll(".keycap, .knob-widget, .tft-screen-widget").forEach((el) => el.remove());
   keycapVisuals.clear();
   testerKeyEls.clear();
 
   if (state.activeTab === "tester") {
     chassis.classList.add("is-full108");
+    chassis.classList.remove("is-f75");
     for (const k of FULL_108_LAYOUT) {
       const el = document.createElement("div");
       el.className = "keycap";
@@ -533,9 +580,13 @@ function renderKeyboard() {
   }
 
   chassis.classList.remove("is-full108");
+  const isF75 = state.deviceModel === "f75";
+  chassis.classList.toggle("is-f75", isF75);
+  const activeLayout = isF75 ? F75_LAYOUT : NT75_LAYOUT;
+  const padCss = isF75 ? "12px" : "16px";
   const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 20;
 
-  for (const k of NT75_LAYOUT) {
+  for (const k of activeLayout) {
     const el = document.createElement("div");
     el.className = "keycap";
     el.dataset.uiIndex = k.uiIndex;
@@ -571,8 +622,8 @@ function renderKeyboard() {
       if (isBlank) el.classList.add("is-blank");
     }
 
-    el.style.left = `calc(16px + ${k.x} * var(--key-unit))`;
-    el.style.top = `calc(16px + ${k.row} * var(--key-unit))`;
+    el.style.left = `calc(${padCss} + ${k.x} * var(--key-unit))`;
+    el.style.top = `calc(${padCss} + ${k.row} * var(--key-unit))`;
     el.style.width = `calc(${k.w} * var(--key-unit) - 4px)`;
     el.style.height = `calc(var(--key-unit) - 4px)`;
 
@@ -675,11 +726,28 @@ function renderKeyboard() {
     chassis.appendChild(el);
   }
 
+  // On F-englingdu F75, render live 128x128 TFT Screen widget in the PrtSc slot (x=14.0)
+  if (isF75) {
+    const tftWrap = document.createElement("div");
+    tftWrap.className = "tft-screen-widget";
+    tftWrap.title = state.lang === "vi" ? "Màn hình TFT 128×128 (Nhấp để tùy chỉnh Ảnh/GIF)" : "128×128 TFT Screen (Click to customize Image/GIF)";
+    const tftCanvas = document.createElement("canvas");
+    tftCanvas.id = "chassisTftCanvas";
+    tftCanvas.width = F75_SCREEN_W;
+    tftCanvas.height = F75_SCREEN_H;
+    tftWrap.appendChild(tftCanvas);
+    tftWrap.addEventListener("click", () => switchTab("screen"));
+    chassis.appendChild(tftWrap);
+    drawChassisTftFrame();
+  }
+
   // Render decorative Rotary Knob at top-right of NT75 chassis (hardware-fixed Vol/Mute on stock firmware)
   const knobEl = document.createElement("div");
   knobEl.className = "knob-widget knob-readonly";
-  knobEl.title = state.lang === "vi" ? "Núm xoay âm lượng (Cố định phần cứng: Vol- / Mute / Vol+)" : "Volume Knob (Hardware-fixed: Vol- / Mute / Vol+)";
-  knobEl.innerHTML = `<span>KNOB</span><small>VOL</small>`;
+  knobEl.title = isF75
+    ? (state.lang === "vi" ? "Núm xoay F75 (Chỉnh menu màn hình TFT — cố định phần cứng)" : "F75 Rotary Knob (TFT screen menu — hardware-fixed)")
+    : (state.lang === "vi" ? "Núm xoay âm lượng (Cố định phần cứng: Vol- / Mute / Vol+)" : "Volume Knob (Hardware-fixed: Vol- / Mute / Vol+)");
+  knobEl.innerHTML = isF75 ? `<span>KNOB</span><small>TFT</small>` : `<span>KNOB</span><small>VOL</small>`;
   chassis.appendChild(knobEl);
 
   if (!musicEngine.running) {
@@ -790,7 +858,7 @@ function applySideLedPreview(nowMs = performance.now()) {
   const chassis = $("keyboardChassis");
   if (!chassis) return;
   const s = state.sideLed;
-  const muted = state.activeTab === "tester";
+  const muted = state.activeTab === "tester" || state.deviceModel === "f75";
   const isOff = muted || !s || s.brightness === 0 || s.zzccLedMode === 5;
   if (isOff) {
     if (lastSideLedKey !== "off") {
@@ -914,7 +982,140 @@ function renderRgbPreviewFrame(nowMs) {
       const dy = (vis.row - 2.5) * 1.4;
       const dist = Math.hypot(dx, dy);
 
-      switch (mode) {
+      if (state.deviceModel === "f75") {
+        // F-englingdu F75 hardware-accurate RGB preview simulation (NT75 remains untouched below)
+        const keyRandHue = seededHue(uiIdx * 17 + 3);
+        switch (mode) {
+          case 1: // Neon_stream (Sóng lượn ngang thuần, không chéo)
+            hue = ((nx * 360 - t * 135) % 360 + 360) % 360;
+            intensity = 0.8 + 0.2 * Math.sin(nx * 6 - t * 3.5);
+            break;
+          case 2: // Colorful waterfall (Chảy từ trên xuống dưới theo hàng)
+            hue = ((ny * 300 - t * 110) % 360 + 360) % 360;
+            intensity = 0.65 + 0.35 * Math.sin(ny * 5 - t * 3.0);
+            break;
+          case 3: { // Rotating windmill (Cối xay gió RGB xoay quanh tâm)
+            const angDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+            hue = ((angDeg - t * 160) % 360 + 360) % 360;
+            intensity = 0.85 + 0.15 * Math.sin((angDeg * Math.PI) / 90 - t * 3);
+            break;
+          }
+          case 4: // Rainbow (Quang phổ)
+            hue = (t * 36) % 360;
+            intensity = 1;
+            break;
+          case 5: // Respire (Màu ngẫu nhiên tĩnh từng phím, thở lên xuống)
+            hue = keyRandHue;
+            intensity = 0.08 + 0.92 * (0.5 + 0.5 * Math.sin(t * 1.4));
+            break;
+          case 6: // Fixed_on (Tĩnh, Colorful là ô màu ngẫu nhiên từng phím)
+            hue = keyRandHue;
+            intensity = 1;
+            break;
+          case 7: // Reaction (Phản ứng đúng phím bấm, màu ngẫu nhiên)
+            intensity = 0.06;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              if (Math.hypot(vis.x - p.x, vis.row - p.row) < 0.85) {
+                const v = Math.max(0, 1 - age * 1.15);
+                if (v > intensity) { intensity = v; hue = p.hue; }
+              }
+            }
+            break;
+          case 8: // Ripples_shining (Gợn sóng lan tỏa, màu ngẫu nhiên)
+            intensity = 0.06;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              const radius = age * 13 * speedMul;
+              const d = Math.hypot(vis.x - p.x, (vis.row - p.row) * 1.25);
+              const ring = Math.max(0, 1 - Math.abs(d - radius) / 1.9) * Math.max(0, 1 - age * 0.85);
+              if (ring > intensity) { intensity = ring; hue = seededHue(uiIdx * 11 + Math.floor(p.hue)); }
+            }
+            break;
+          case 9: // Flash_away (Xuyên hàng, màu ngẫu nhiên)
+            intensity = 0.06;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              if (Math.abs(vis.row - p.row) < 0.5) {
+                const spread = age * 18 * speedMul;
+                const d = Math.abs(vis.x - p.x);
+                const beam = Math.max(0, 1 - Math.abs(d - spread) / 2.0) * Math.max(0, 1 - age * 0.9);
+                if (beam > intensity) { intensity = beam; hue = seededHue(uiIdx * 7 + Math.floor(p.hue)); }
+              }
+            }
+            break;
+          case 10: { // Stars_twinkle (Nháy phím ngẫu nhiên, màu ngẫu nhiên)
+            const seed = Math.sin(uiIdx * 12.9898 + 78.233) * 43758.5453;
+            const phase = (seed - Math.floor(seed)) * 6.283;
+            const twinkle = Math.pow(Math.max(0, Math.sin(t * 2.8 + phase)), 4);
+            hue = seededHue(uiIdx * 19 + Math.floor(t * 0.8));
+            intensity = 0.08 + 0.92 * twinkle;
+            break;
+          }
+          case 11: { // Shadow_disappear (Sáng full màu ngẫu nhiên, nhấn tắt rồi fade-in ra màu mới)
+            hue = keyRandHue;
+            intensity = 0.9;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              if (Math.hypot(vis.x - p.x, vis.row - p.row) < 0.85 && age < 1.2) {
+                hue = p.hue;
+                intensity = Math.min(0.95, age / 1.0);
+              }
+            }
+            break;
+          }
+          case 12: { // Retro_snake (Chạy ziczac từ trên xuống dưới, đổi màu ngẫu nhiên)
+            const rowEven = vis.row % 2 === 0;
+            const snakePos = (vis.row * 16.5 + (rowEven ? vis.x : 16.25 - vis.x)) / 99;
+            const head = (t * 0.28) % 1;
+            const distSnake = (head - snakePos + 1) % 1;
+            const tail = distSnake < 0.22 ? 1 - distSnake / 0.22 : 0;
+            hue = seededHue(Math.floor(t * 0.28) * 31 + Math.floor(snakePos * 12));
+            intensity = 0.06 + 0.94 * tail;
+            break;
+          }
+          case 13: { // Sine_wave (Nền tĩnh màu ngẫu nhiên + sóng sin sáng quét sang 2 bên)
+            const wave = 0.5 + 0.5 * Math.sin(Math.abs(vis.x - 8.1) * 0.9 - t * 3.4);
+            hue = keyRandHue;
+            intensity = 0.35 + 0.65 * wave;
+            break;
+          }
+          case 14: { // Rainbow_wheel (Vòng màu RGB xoay theo 2 nửa trái/phải của phím)
+            const halfCx = vis.x < 8.1 ? 4.0 : 12.2;
+            const angDeg = (Math.atan2(dy, vis.x - halfCx) * 180) / Math.PI;
+            hue = ((angDeg - t * 170) % 360 + 360) % 360;
+            intensity = 0.92;
+            break;
+          }
+          case 15: { // Raindrops (Cột rơi màu ngẫu nhiên)
+            intensity = 0.04;
+            for (const drop of rgbPreviewState.rainDrops) {
+              if (Math.abs(vis.x - drop.x) < 0.85 && vis.row <= drop.y) {
+                const tail = Math.max(0, 1 - (drop.y - vis.row) / 1.85);
+                if (tail > intensity) { intensity = tail; hue = drop.hue; }
+              }
+            }
+            break;
+          }
+          case 16: { // Retinue scanning (Quét qua lại 2 bên, đổi màu khi đổi chiều)
+            const scanPhase = t * 1.4;
+            const sweepIdx = Math.floor(scanPhase / Math.PI);
+            const scanX = ((Math.sin(scanPhase) + 1) / 2) * 16.25;
+            const bar = Math.max(0, 1 - Math.abs(vis.x - scanX) / 2.2);
+            hue = seededHue(sweepIdx);
+            intensity = 0.08 + 0.92 * bar;
+            break;
+          }
+          case 18: // Blossoming (Hoa nở tỏa tròn)
+            hue = (dist * 34 - t * 70) % 360;
+            intensity = 0.45 + 0.55 * Math.sin(dist * 1.1 - t * 2.1);
+            break;
+          default:
+            hue = keyRandHue;
+            intensity = 1;
+            break;
+        }
+      } else switch (mode) {
         case 1: // Corrugated Wave (Sóng lượn)
           hue = (nx * 320 + ny * 90 - dir * t * 140) % 360;
           intensity = 0.72 + 0.28 * Math.sin(nx * 6 - dir * t * 4);
@@ -2048,11 +2249,16 @@ function syncConfigControls() {
   const lockDir = Boolean(modeMeta && modeMeta.supportsDir === false);
 
   $("lightModeSelect").value = String(c.ledModeHw);
+  const maxSpd = state.deviceModel === "f75" ? 5 : 4;
+  if (c.brightness > 4) c.brightness = 4;
+  if (c.speed > maxSpd) c.speed = maxSpd;
+  $("lightBrightness").max = "4";
   $("lightBrightness").value = String(c.brightness);
   $("brightnessVal").textContent = `${c.brightness} / 4`;
+  $("lightSpeed").max = String(maxSpd);
   $("lightSpeed").value = String(c.speed);
   $("lightSpeed").disabled = lockSpeed;
-  $("speedVal").textContent = `${c.speed} / 4`;
+  $("speedVal").textContent = `${c.speed} / ${maxSpd}`;
   $("dirLR").classList.toggle("active", c.direction === 0);
   $("dirRL").classList.toggle("active", c.direction === 1);
   $("dirLR").disabled = lockDir;
@@ -2554,6 +2760,7 @@ function switchTab(tabName) {
     document.activeElement.blur();
   }
   syncDesktopRawKeyMode();
+  syncConfigControls();
   renderKeyboard();
   if (applyUiScaleFn) applyUiScaleFn();
   if (tabName === "tester") renderKeyTesterUI();
@@ -2601,13 +2808,134 @@ function wireEvents() {
     applyLanguage();
   });
 
-  // Connection
+  function saveF75LocalProfile() {
+    try {
+      const payload = {
+        layers: state.layers,
+        perKeyColors: state.perKeyColors,
+        macros: state.macros.map((m) => ({
+          name: m.name,
+          events: Array.isArray(m.events) ? m.events : [],
+          actions: Array.isArray(m.actions) ? m.actions : undefined,
+        })),
+        config: {
+          ledModeHw: state.config.ledModeHw,
+          brightness: state.config.brightness,
+          speed: state.config.speed,
+          multiColor: state.config.multiColor,
+          red: state.config.red,
+          green: state.config.green,
+          blue: state.config.blue,
+          customGroup: state.config.customGroup,
+        },
+      };
+      localStorage.setItem("f75_profile_v1", JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function loadF75LocalProfile() {
+    try {
+      const raw = localStorage.getItem("f75_profile_v1");
+      if (!raw) return false;
+      const p = JSON.parse(raw);
+      if (p && p.layers && typeof p.layers === "object") {
+        for (let l = 0; l < 3; l++) {
+          const src = p.layers[l] || p.layers[String(l)];
+          if (!src || typeof src !== "object") continue;
+          const restored = {};
+          for (const [k, v] of Object.entries(src)) {
+            if (Array.isArray(v) && v.length >= 3) {
+              restored[Number(k)] = [v[0] & 0xff, v[1] & 0xff, v[2] & 0xff];
+            }
+          }
+          if (Object.keys(restored).length > 0) {
+            state.layers[l] = restored;
+          }
+        }
+      }
+      if (p && p.perKeyColors && typeof p.perKeyColors === "object") {
+        state.perKeyColors = { ...p.perKeyColors };
+      }
+      if (p && Array.isArray(p.macros)) {
+        for (let i = 0; i < Math.min(p.macros.length, state.macros.length); i++) {
+          const m = p.macros[i];
+          if (!m) continue;
+          state.macros[i] = {
+            name: typeof m.name === "string" ? m.name : `Macro ${i + 1}`,
+            events: Array.isArray(m.events) ? m.events : [],
+            ...(Array.isArray(m.actions) ? { actions: m.actions } : {}),
+          };
+        }
+        renderMacroEditor();
+        renderMacroKeyTiles();
+      }
+      if (p && p.config) {
+        state.config = { ...state.config, ...p.config };
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Connection (supports both NT75 0x320F and F-englingdu F75 0x258A:0x019D/0x0150)
   $("btnConnect").addEventListener("click", async () => {
     try {
-      await dev.connect();
+      if (!("hid" in navigator)) throw new Error("Trình duyệt không hỗ trợ WebHID.");
+      const devices = await navigator.hid.requestDevice({
+        filters: [...NT75_FILTERS, ...F75_FILTERS],
+      });
+      if (!devices || devices.length === 0) return;
+
+      const f75Match =
+        devices.find((d) => d.vendorId === 0x258a && d.collections.some((c) => c.usagePage === 0xff00 && c.usage === 0x0001)) ||
+        devices.find((d) => d.vendorId === 0x258a);
+
+      if (f75Match) {
+        if (dev.connected) await dev.disconnect();
+        await f75Dev.attachHidDevice(f75Match);
+        setDeviceModel("f75");
+        switchTab("screen");
+        updateConnectionUI();
+        try {
+          await f75Dev.syncClock();
+          const hasLocal = loadF75LocalProfile();
+          const led = await f75Dev.readLedConfig();
+          if (led) {
+            state.config.ledModeHw = led.isCustom ? 20 : led.ledModeHw;
+            state.config.customGroup = led.customGroup || 0;
+            syncConfigControls();
+          }
+          if (!hasLocal) {
+            for (let l = 0; l < 3; l++) {
+              const raw = await f75Dev.readMatrix(l);
+              if (raw && raw.length >= 384) {
+                const defLayer = Array.from({ length: TOTAL_UI_SLOTS }, (_, idx) => getDefaultForLayer(l, idx));
+                state.layers[l] = f75Dev.decodeMatrixToUiLayer(raw, defLayer, l);
+              }
+            }
+          }
+          snapshotSavedKeymap();
+          renderKeyboard();
+        } catch (readErr) {
+          f75Dev.log("SYS", `F75 initial read warning: ${readErr.message}`);
+        }
+        const f75Name = f75Match.productId === 0x0150 ? "F-englingdu F75 (2.4G)" : "F-englingdu F75";
+        showToast(t("msgConnected", { name: f75Name }));
+        return;
+      }
+
+      if (f75Dev.connected) await f75Dev.disconnect();
+      const nt75Match =
+        devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c && c.usage === 0x0092)) ||
+        devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c)) ||
+        devices[0];
+      await dev._openTargetDevice(nt75Match);
+      setDeviceModel("nt75");
       await pullFromDevice();
       updateConnectionUI();
-      showToast(t("msgConnected"));
+      const nt75Name = (nt75Match && nt75Match.productName) || "NT75";
+      showToast(t("msgConnected", { name: nt75Name }));
     } catch (err) {
       showToast(err.message, true);
     }
@@ -2621,10 +2949,24 @@ function wireEvents() {
   });
 
   $("btnDisconnect").addEventListener("click", async () => {
+    const wasF75 = f75Dev.connected;
     if (musicEngine.running) await stopMusicMode(false);
-    await dev.disconnect();
+    if (f75Dev.connected) await f75Dev.disconnect();
+    if (dev.connected) await dev.disconnect();
+    if (wasF75) {
+      initDefaults();
+      syncConfigControls();
+      renderKeyboard();
+    }
     updateConnectionUI();
   });
+
+  const modelSel = $("deviceModelSelect");
+  if (modelSel) {
+    modelSel.addEventListener("change", () => {
+      setDeviceModel(modelSel.value);
+    });
+  }
 
   // Main VIA tabs
   $("mainTabs").querySelectorAll(".via-nav-btn").forEach((btn) => {
@@ -2639,7 +2981,28 @@ function wireEvents() {
     });
   });
 
+  async function flashF75ChangedLayers() {
+    let totalChanged = 0;
+    for (let l = 0; l < 3; l++) {
+      const base = (state.savedLayers && state.savedLayers[l]) || Array.from({ length: TOTAL_UI_SLOTS }, (_, idx) => getDefaultForLayer(l, idx));
+      totalChanged += await f75Dev.writeLayerKeymap(l, state.layers[l], base);
+    }
+    saveF75LocalProfile();
+    return totalChanged;
+  }
+
   $("btnFlashActiveLayer").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        await flashF75ChangedLayers();
+        snapshotSavedKeymap();
+        renderKeyboard();
+        showToast(t("msgSavedLayer"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     try {
       await dev.writeAllLayers(buildAllHwLayersForFlash());
@@ -2718,6 +3081,17 @@ function wireEvents() {
   });
 
   async function handleSaveKeymap() {
+    if (f75Dev.connected) {
+      try {
+        await flashF75ChangedLayers();
+        snapshotSavedKeymap();
+        renderKeyboard();
+        showToast(t("msgSavedLayer"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     try {
       await dev.writeAllLayers(buildAllHwLayersForFlash());
@@ -2845,7 +3219,7 @@ function wireEvents() {
   });
 
   $("btnFlashMacros").addEventListener("click", async () => {
-    if (!dev.connected) return showToast(t("msgNeedConnect"), true);
+    if (!dev.connected && !f75Dev.connected) return showToast(t("msgNeedConnect"), true);
     if (macroRecording) stopMacroRecording();
     for (const m of state.macros) {
       if (Array.isArray(m.actions)) {
@@ -2853,6 +3227,14 @@ function wireEvents() {
       }
     }
     try {
+      if (f75Dev.connected) {
+        await f75Dev.writeMacros(state.macros);
+        saveF75LocalProfile();
+        renderMacroEditor();
+        renderMacroKeyTiles();
+        showToast(t("msgMacroSaved"));
+        return;
+      }
       const sanitized = await dev.writeMacros(state.macros);
       if (Array.isArray(sanitized)) {
         for (let i = 0; i < Math.min(sanitized.length, state.macros.length); i++) {
@@ -2894,9 +3276,10 @@ function wireEvents() {
     if (!musicEngine.running) renderKeyboard();
   });
   $("lightSpeed").addEventListener("input", (e) => {
+    const maxSpd = state.deviceModel === "f75" ? 5 : 4;
     state.config.speed = Number(e.target.value);
     markDirty("light");
-    $("speedVal").textContent = `${state.config.speed} / 4`;
+    $("speedVal").textContent = `${state.config.speed} / ${maxSpd}`;
   });
   $("dirLR").addEventListener("click", () => { state.config.direction = 0; markDirty("light"); syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
   $("dirRL").addEventListener("click", () => { state.config.direction = 1; markDirty("light"); syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
@@ -3024,6 +3407,17 @@ function wireEvents() {
   }
 
   $("btnApplyLight").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.writeLedConfig(state.config);
+        saveF75LocalProfile();
+        dirtyFlags.light = false;
+        showToast(t("msgSavedLight"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running && state.config.ledModeHw !== 29) await stopMusicMode(false);
     try {
@@ -3035,6 +3429,21 @@ function wireEvents() {
     }
   });
   $("btnFlashCustomRgb").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        state.config.ledModeHw = 20;
+        syncConfigControls();
+        await f75Dev.writeCustomRgb(state.perKeyColors, state.config);
+        await f75Dev.writeLedConfig(state.config);
+        saveF75LocalProfile();
+        dirtyFlags.customRgb = false;
+        dirtyFlags.light = false;
+        showToast(t("msgSavedCustomRgb"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     try {
@@ -3256,6 +3665,27 @@ function wireEvents() {
 
   // Global Save / Import / Export / Reset
   $("btnSaveAll").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        await flashF75ChangedLayers();
+        if (state.macros.some((m) => m.events && m.events.length > 0)) {
+          await f75Dev.writeMacros(state.macros);
+        }
+        if (state.config.ledModeHw === 20) {
+          await f75Dev.writeCustomRgb(state.perKeyColors, state.config);
+        }
+        await f75Dev.writeLedConfig(state.config);
+        saveF75LocalProfile();
+        dirtyFlags.light = false;
+        dirtyFlags.customRgb = false;
+        snapshotSavedKeymap();
+        renderKeyboard();
+        showToast(t("msgSavedAll"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     try {
       await dev.writeAllLayers(buildAllHwLayersForFlash());
@@ -3796,7 +4226,7 @@ window.addEventListener("keyup", (e) => {
 
 async function runAutoSaveOnBlur() {
   if (saveMode !== "auto_blur") return;
-  if (!dev.connected || dev.demoMode || autoSaveInFlight || musicEngine.running) return;
+  if (!dev.connected || dev.demoMode || f75Dev.connected || autoSaveInFlight || musicEngine.running) return;
   const hasKeymap = countUnsavedKeys() > 0;
   const hasCustom = dirtyFlags.customRgb;
   const hasLight = dirtyFlags.light;
@@ -3836,10 +4266,10 @@ async function runAutoSaveOnBlur() {
       await dev.writeConfig(sideCfg);
       dirtyFlags.sideLed = false;
     }
-    dev.log("SYS", "Auto-Save on Blur completed");
+    dev.log("SYS", "Auto-Apply completed");
     showToast(t("msgAutoSavedBlur"));
   } catch (err) {
-    dev.log("SYS", `Auto-Save error: ${err.message}`);
+    dev.log("SYS", `Auto-Apply error: ${err.message}`);
   } finally {
     autoSaveInFlight = false;
     if (autoSaveQueued) {
@@ -3870,13 +4300,13 @@ document.addEventListener("visibilitychange", () => {
 
 // Global Auto-Connect to previously authorized NT75 HID device
 async function tryAutoConnectSavedHid(silent = true) {
-  if (dev.connected) return;
+  if (dev.connected || f75Dev.connected) return;
   try {
     const ok = await dev.autoConnect();
     if (ok) {
       await pullFromDevice();
       updateConnectionUI();
-      if (!silent) showToast(t("msgConnected"));
+      if (!silent) showToast(t("msgConnected", { name: (dev.device && dev.device.productName) || "NT75" }));
     }
   } catch (err) {
     dev.log("SYS", `Auto-connect skipped: ${err.message}`);
@@ -3891,6 +4321,12 @@ if ("hid" in navigator) {
     if (dev.device && e.device === dev.device) {
       if (musicEngine.running) await stopMusicMode(false);
       await dev.disconnect();
+      updateConnectionUI();
+    } else if (f75Dev.device && e.device === f75Dev.device) {
+      await f75Dev.disconnect();
+      initDefaults();
+      syncConfigControls();
+      renderKeyboard();
       updateConnectionUI();
     }
   });
@@ -4046,6 +4482,332 @@ function initLayoutScaleAndSplitter() {
   applyScale();
 }
 
+/* ==================== MULTI-KEYBOARD MODEL & F75 128x128 TFT SCREEN STUDIO ==================== */
+const tftState = {
+  file: null,
+  sourceFrames: [], // Array of { bitmap/canvas, durationMs }
+  encodedFrames: [], // Array of Uint8Array(32768) RGB565BE
+  previewCanvases: [], // Array of 128x128 canvases for smooth preview
+  delayMs: 80,
+  fitMode: "cover",
+  bgColor: "#000000",
+  animIdx: 0,
+  animTimer: null,
+  uploading: false,
+};
+
+function setDeviceModel(model) {
+  const chosen = model === "f75" ? "f75" : "nt75";
+  state.deviceModel = chosen;
+  try { localStorage.setItem("nt75_device_model", chosen); } catch (_) {}
+  const sel = $("deviceModelSelect");
+  if (sel) sel.value = chosen;
+  const screenNav = $("navScreenBtn");
+  if (screenNav) screenNav.style.display = chosen === "f75" ? "" : "none";
+  const sideLedBtn = document.querySelector('#lightSubTabs [data-sub="sideled"]');
+  if (sideLedBtn) sideLedBtn.style.display = chosen === "f75" ? "none" : "";
+  if (chosen === "f75" && state.lightSubTab === "sideled") {
+    const fxBtn = document.querySelector('#lightSubTabs [data-sub="effects"]');
+    if (fxBtn) fxBtn.click();
+  }
+  if (chosen !== "f75" && state.activeTab === "screen") {
+    switchTab("keymap");
+  }
+  applySideLedPreview();
+  syncConfigControls();
+  renderKeyboard();
+  if (applyUiScaleFn) applyUiScaleFn();
+}
+
+function drawDefaultTftClock(ctx) {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const dd = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}`;
+  ctx.fillStyle = "#080b14";
+  ctx.fillRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+  ctx.strokeStyle = "#2dd4bf";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, F75_SCREEN_W - 8, F75_SCREEN_H - 8);
+  ctx.fillStyle = "#2dd4bf";
+  ctx.font = "bold 14px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("F75 TFT", 64, 30);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 36px monospace";
+  ctx.fillText(`${hh}:${mm}`, 64, 76);
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "bold 15px monospace";
+  ctx.fillText(dd, 64, 106);
+}
+
+function drawChassisTftFrame() {
+  const mini = $("chassisTftCanvas");
+  const big = $("screenPreviewCanvas");
+  const frameCanvas = tftState.previewCanvases[tftState.animIdx];
+  for (const target of [mini, big]) {
+    if (!target) continue;
+    const ctx = target.getContext("2d");
+    if (!ctx) continue;
+    if (frameCanvas) {
+      ctx.clearRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+      ctx.drawImage(frameCanvas, 0, 0, F75_SCREEN_W, F75_SCREEN_H);
+    } else {
+      drawDefaultTftClock(ctx);
+    }
+  }
+}
+
+function restartTftPreviewAnim() {
+  if (tftState.animTimer) {
+    clearInterval(tftState.animTimer);
+    tftState.animTimer = null;
+  }
+  tftState.animIdx = 0;
+  drawChassisTftFrame();
+  if (tftState.previewCanvases.length > 1) {
+    tftState.animTimer = setInterval(() => {
+      if (document.hidden) return;
+      tftState.animIdx = (tftState.animIdx + 1) % tftState.previewCanvases.length;
+      drawChassisTftFrame();
+    }, Math.max(30, tftState.delayMs));
+  } else {
+    // Keep default live clock refreshed every 10s when no custom image is loaded
+    tftState.animTimer = setInterval(() => {
+      if (!document.hidden && tftState.previewCanvases.length === 0) drawChassisTftFrame();
+    }, 10000);
+  }
+}
+
+function rebuildEncodedTftFrames() {
+  tftState.previewCanvases = [];
+  tftState.encodedFrames = [];
+  for (const src of tftState.sourceFrames) {
+    const c = document.createElement("canvas");
+    c.width = F75_SCREEN_W;
+    c.height = F75_SCREEN_H;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = tftState.bgColor || "#000000";
+    ctx.fillRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+
+    const sw = src.width || F75_SCREEN_W;
+    const sh = src.height || F75_SCREEN_H;
+    const scale =
+      tftState.fitMode === "contain"
+        ? Math.min(F75_SCREEN_W / sw, F75_SCREEN_H / sh)
+        : Math.max(F75_SCREEN_W / sw, F75_SCREEN_H / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const dx = (F75_SCREEN_W - dw) / 2;
+    const dy = (F75_SCREEN_H - dh) / 2;
+    ctx.drawImage(src, dx, dy, dw, dh);
+
+    const imgData = ctx.getImageData(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+    tftState.previewCanvases.push(c);
+    tftState.encodedFrames.push(encodeRgbaToRgb565BE(imgData));
+  }
+
+  const count = tftState.encodedFrames.length;
+  const totalKb = Math.round((count * F75_SCREEN_W * F75_SCREEN_H * 2) / 1024);
+  if ($("screenFrameCount")) $("screenFrameCount").textContent = `${count} / ${F75_MAX_GIF_FRAMES}`;
+  if ($("screenPayloadSize")) $("screenPayloadSize").textContent = `${totalKb} KB`;
+  const isF75Wireless = Boolean(f75Dev.connected && f75Dev.device && f75Dev.device.productId === 0x0150);
+  if ($("btnScreenUpload")) $("btnScreenUpload").disabled = isF75Wireless || count === 0 || tftState.uploading;
+  restartTftPreviewAnim();
+}
+
+async function decodeImageOrGifFile(file) {
+  const rawFrames = [];
+  let detectedDelayMs = 80;
+
+  if (file.type === "image/gif" && typeof ImageDecoder !== "undefined") {
+    const ab = await file.arrayBuffer();
+    const decoder = new ImageDecoder({ data: ab, type: "image/gif" });
+    await decoder.tracks.ready;
+    const track = decoder.tracks.selectedTrack;
+    const total = track ? track.frameCount : 1;
+    // Evenly downsample if GIF exceeds F75 hardware limit (150 frames)
+    const step = total > F75_MAX_GIF_FRAMES ? total / F75_MAX_GIF_FRAMES : 1;
+    const targetCount = Math.min(total, F75_MAX_GIF_FRAMES);
+
+    for (let i = 0; i < targetCount; i++) {
+      const idx = Math.min(total - 1, Math.floor(i * step));
+      const res = await decoder.decode({ frameIndex: idx });
+      const vf = res.image;
+      if (i === 0 && vf.duration) {
+        detectedDelayMs = Math.max(30, Math.min(500, Math.round((vf.duration / 1000) * step)));
+      }
+      const c = document.createElement("canvas");
+      c.width = vf.displayWidth || vf.codedWidth || F75_SCREEN_W;
+      c.height = vf.displayHeight || vf.codedHeight || F75_SCREEN_H;
+      c.getContext("2d").drawImage(vf, 0, 0, c.width, c.height);
+      vf.close();
+      rawFrames.push(c);
+    }
+    decoder.close();
+  } else {
+    const bmp = await createImageBitmap(file);
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    bmp.close();
+    rawFrames.push(c);
+  }
+
+  return { rawFrames, detectedDelayMs };
+}
+
+function initF75ScreenStudio() {
+  try {
+    const savedModel = localStorage.getItem("nt75_device_model");
+    if (savedModel === "f75" || savedModel === "nt75") state.deviceModel = savedModel;
+  } catch (_) {}
+
+  const pickBtn = $("btnScreenPickFile");
+  const fileInp = $("screenFileInput");
+  if (pickBtn && fileInp) {
+    pickBtn.addEventListener("click", () => fileInp.click());
+    fileInp.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        $("screenFileName").textContent = file.name;
+        const { rawFrames, detectedDelayMs } = await decodeImageOrGifFile(file);
+        tftState.file = file;
+        tftState.sourceFrames = rawFrames;
+        tftState.delayMs = Math.round(detectedDelayMs / 10) * 10;
+        if ($("screenDelaySlider")) $("screenDelaySlider").value = String(tftState.delayMs);
+        if ($("screenDelayVal")) {
+          $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
+        }
+        rebuildEncodedTftFrames();
+      } catch (err) {
+        showToast(err.message || "Không thể giải mã ảnh/GIF.", true);
+      }
+      fileInp.value = "";
+    });
+  }
+
+  if ($("screenFitMode")) {
+    $("screenFitMode").addEventListener("change", (e) => {
+      tftState.fitMode = e.target.value;
+      if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+    });
+  }
+  if ($("screenBgColor")) {
+    $("screenBgColor").addEventListener("input", (e) => {
+      tftState.bgColor = e.target.value;
+      if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+    });
+  }
+  if ($("screenDelaySlider")) {
+    $("screenDelaySlider").addEventListener("input", (e) => {
+      tftState.delayMs = Math.max(30, Math.min(500, Number(e.target.value) || 80));
+      $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
+      restartTftPreviewAnim();
+    });
+  }
+  if ($("btnScreenGenDemoGif")) {
+    $("btnScreenGenDemoGif").addEventListener("click", () => {
+      // Generate a smooth 24-frame neon orbital animation offline for instant GIF upload testing
+      const demoFrames = [];
+      const total = 24;
+      for (let f = 0; f < total; f++) {
+        const c = document.createElement("canvas");
+        c.width = F75_SCREEN_W;
+        c.height = F75_SCREEN_H;
+        const ctx = c.getContext("2d");
+        const ang = (f / total) * Math.PI * 2;
+        const hue = Math.round((f / total) * 360);
+
+        ctx.fillStyle = "#060812";
+        ctx.fillRect(0, 0, 128, 128);
+
+        // Glowing outer ring
+        ctx.strokeStyle = `hsl(${hue}, 95%, 58%)`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(64, 64, 52, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Orbiting bright comet + trail
+        for (let t = 0; t < 6; t++) {
+          const ta = ang - t * 0.22;
+          const tx = 64 + Math.cos(ta) * 36;
+          const ty = 64 + Math.sin(ta) * 36;
+          ctx.fillStyle = `hsla(${(hue + t * 20) % 360}, 100%, 62%, ${(1 - t * 0.16).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 10 - t * 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Center text
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 20px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("F75", 64, 70);
+        demoFrames.push(c);
+      }
+      tftState.file = null;
+      tftState.sourceFrames = demoFrames;
+      tftState.delayMs = 60;
+      if ($("screenFileName")) $("screenFileName").textContent = "Demo Orbit Animation (24 frames)";
+      if ($("screenDelaySlider")) $("screenDelaySlider").value = "60";
+      if ($("screenDelayVal")) $("screenDelayVal").textContent = "60 ms (~17 FPS)";
+      rebuildEncodedTftFrames();
+    });
+  }
+
+  if ($("btnScreenSyncClock")) {
+    $("btnScreenSyncClock").addEventListener("click", async () => {
+      if (!f75Dev.connected) return showToast(t("msgNeedF75Connect"), true);
+      try {
+        await f75Dev.syncClock(new Date());
+        showToast(t("msgScreenClockSynced"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+  if ($("btnScreenCancel")) {
+    $("btnScreenCancel").addEventListener("click", () => {
+      f75Dev.cancelScreenUpload();
+    });
+  }
+  if ($("btnScreenUpload")) {
+    $("btnScreenUpload").addEventListener("click", async () => {
+      if (tftState.encodedFrames.length === 0) return;
+      if (!f75Dev.connected) return showToast(t("msgNeedF75Connect"), true);
+      tftState.uploading = true;
+      $("btnScreenUpload").disabled = true;
+      $("btnScreenCancel").style.display = "inline-flex";
+      $("screenProgressWrap").style.display = "flex";
+      $("screenProgressBar").style.width = "0%";
+      $("screenProgressPct").textContent = "0%";
+      try {
+        const ok = await f75Dev.uploadScreenFrames(tftState.encodedFrames, tftState.delayMs, (pct, cur, tot) => {
+          const p = Math.min(100, Math.round(pct));
+          $("screenProgressBar").style.width = `${p}%`;
+          $("screenProgressPct").textContent = `${p}%`;
+          $("screenProgressLabel").textContent =
+            state.lang === "vi" ? `Đang nạp khung ${cur} / ${tot}...` : `Flashing frame ${cur} / ${tot}...`;
+        });
+        showToast(ok ? t("msgScreenUploaded") : t("msgScreenCancelled"), !ok);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        tftState.uploading = false;
+        $("btnScreenUpload").disabled = tftState.encodedFrames.length === 0;
+        $("btnScreenCancel").style.display = "none";
+      }
+    });
+  }
+
+  setDeviceModel(state.deviceModel || "nt75");
+  restartTftPreviewAnim();
+}
+
 // Bootstrap
 initDefaults();
 applyCaseColor(state.caseColor);
@@ -4055,6 +4817,7 @@ syncConfigControls();
 wireEvents();
 applyLanguage();
 initLayoutScaleAndSplitter();
+initF75ScreenStudio();
 renderMatrixInspector();
 startRgbPreviewLoop();
 tryAutoConnectSavedHid(true);

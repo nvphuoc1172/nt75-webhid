@@ -459,6 +459,82 @@ button, input, select {
   --chassis-cols: 22.5;
 }
 
+/* F-englingdu F75 variant: slimmer bezels & sharper corners */
+.keyboard-chassis.is-f75 {
+  border-radius: 6px;
+  padding: 12px;
+  width: calc(var(--chassis-cols) * var(--key-unit) + 24px);
+  height: calc(6 * var(--key-unit) + 24px);
+}
+
+/* F-englingdu F75 has no Side/Edge LED — hide rim & underglow completely */
+.keyboard-chassis.is-f75::before,
+.keyboard-chassis.is-f75::after {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+/* Live 128x128 TFT Screen widget on F-englingdu F75 chassis (replaces PrtSc slot at x=14.0) */
+.tft-screen-widget {
+  position: absolute;
+  left: calc(12px + 14.0 * var(--key-unit));
+  top: 12px;
+  width: calc(var(--key-unit) - 4px);
+  height: calc(var(--key-unit) - 4px);
+  border-radius: 5px;
+  background: #07080d;
+  border: 2px solid #2c2f3c;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.85), 0 2px 8px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tft-screen-widget:hover {
+  border-color: var(--via-teal);
+}
+
+.tft-screen-widget canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.device-model-select {
+  background: var(--bg-input);
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tft-preview-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  background: #0b0c12;
+  border: 2px solid var(--border-hi);
+  border-radius: 10px;
+}
+
+.tft-preview-frame canvas {
+  width: 168px;
+  height: 168px;
+  border-radius: 6px;
+  background: #000;
+  border: 1px solid #2c2f3c;
+  image-rendering: pixelated;
+}
+
 /* Outer Side LED underglow cast onto the frosted transparent stage background */
 .keyboard-chassis::before {
   content: "";
@@ -786,6 +862,11 @@ button, input, select {
   justify-content: center;
   z-index: 9;
   transition: all 0.14s ease;
+}
+
+.keyboard-chassis.is-f75 .knob-widget {
+  left: calc(12px + 15.25 * var(--key-unit));
+  top: 12px;
 }
 
 .knob-widget::before {

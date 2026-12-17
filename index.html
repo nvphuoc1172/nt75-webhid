@@ -43,6 +43,13 @@
         </svg>
         <span data-i18n="navBacklight">Đèn nền</span>
       </button>
+      <button id="navScreenBtn" class="via-nav-btn" data-tab="screen" style="display:none;">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="14" rx="2"></rect>
+          <path d="M8 21h8M12 18v3"></path>
+        </svg>
+        <span data-i18n="navScreen">Màn hình</span>
+      </button>
       <button class="via-nav-btn" data-tab="tester">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="3" width="18" height="18" rx="3"></rect>
@@ -81,7 +88,12 @@
   <section class="via-stage">
     <div class="stage-bar">
       <div class="stage-group">
-        <span class="via-layer-label" data-i18n="layerLabel">LAYER</span>
+        <select id="deviceModelSelect" class="device-model-select" title="Chọn dòng bàn phím / Device Model">
+          <option value="nt75">NT75 Single Mode</option>
+          <option value="f75">F-englingdu F75 (TFT)</option>
+        </select>
+
+        <span class="via-layer-label" style="margin-left:4px;" data-i18n="layerLabel">LAYER</span>
         <div class="via-layer-pills" id="layerPills">
           <button data-layer="0" class="active">0</button>
           <button data-layer="1">1</button>
@@ -229,7 +241,7 @@
       <div class="via-main">
         <div>
           <h2 style="font-size:16px;" data-i18n="macroTitle">Macro phần cứng (Lưu trực tiếp trong chip NT75)</h2>
-          <p class="muted" data-i18n="macroSubtitle">Tạo tối đa 8 chuỗi phím (M1–M8) và lưu thẳng vào bộ nhớ bàn phím qua CMD 0x15.</p>
+          <p class="muted" data-i18n="macroSubtitle">Tạo tối đa 8 chuỗi phím (M1–M8) và lưu thẳng vào bộ nhớ bàn phím.</p>
         </div>
 
         <div class="card">
@@ -272,7 +284,7 @@
           <div id="macro-sub-memory" class="macro-subpane" style="display:none; flex-direction:column; gap:8px;">
             <div class="macro-mem-box">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">
-                <span class="muted" data-i18n="macroMemLabel">Bộ nhớ Macro (Flash CMD 0x15):</span>
+                <span class="muted" data-i18n="macroMemLabel">Bộ nhớ Macro:</span>
                 <strong id="macroMemText" style="color:var(--via-ok);">64 / 4096 B (1.6%)</strong>
               </div>
               <div class="macro-mem-track">
@@ -287,7 +299,7 @@
 
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <button id="btnMacroAddAction" class="btn btn-sm" data-i18n="macroAddActionBtn">+ Thêm hành động</button>
-            <button id="btnFlashMacros" class="btn btn-primary" data-i18n="macroFlashBtn">Lưu Macro xuống bàn phím (CMD 0x15)</button>
+            <button id="btnFlashMacros" class="btn btn-primary" data-i18n="macroFlashBtn">Lưu Macro xuống bàn phím</button>
             <button id="btnMacroClear" class="btn btn-sm btn-danger" style="margin-left:auto;" data-i18n="macroClearBtn">Xóa các bước</button>
           </div>
         </div>
@@ -438,7 +450,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div>
                 <h3 data-i18n="musicTitle">Nháy LED theo nhạc (Audio Wave — NT75 Pro)</h3>
-                <p class="muted" data-i18n="musicSubtitle">Phân tích phổ âm thanh FFT theo thời gian thực và truyền khung hình RGB trực tiếp xuống bàn phím qua CMD 0x12.</p>
+                <p class="muted" data-i18n="musicSubtitle">Phân tích phổ âm thanh FFT theo thời gian thực và truyền khung hình RGB trực tiếp xuống bàn phím.</p>
               </div>
               <span id="musicStatusBadge" class="status-pill">
                 <span class="status-dot"></span>
@@ -512,10 +524,78 @@
       </div>
     </div>
 
+    <!-- ========== TAB 4B: F75 128x128 TFT SCREEN UPLOADER ========== -->
+    <div id="panel-screen" class="via-panel">
+      <aside class="via-sidebar">
+        <div class="sidebar-card" style="margin-top:0; gap:8px;">
+          <strong style="font-size:13px;" data-i18n="screenSpecTitle">Màn hình TFT F75</strong>
+          <div class="tester-stat-row"><span class="muted" data-i18n="screenResLabel">Độ phân giải:</span><strong>128 × 128 px</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="screenFmtLabel">Định dạng:</span><strong>RGB565 (BE)</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="screenFramesLabel">Số khung hình:</span><strong id="screenFrameCount" style="color:var(--via-teal)">0 / 150</strong></div>
+          <div class="tester-stat-row"><span class="muted" data-i18n="screenSizeLabel">Dung lượng nạp:</span><strong id="screenPayloadSize">0 KB</strong></div>
+          <button id="btnScreenSyncClock" class="btn btn-sm" style="margin-top:4px;" data-i18n="screenSyncClockBtn">🕒 Đồng bộ giờ máy tính</button>
+        </div>
+      </aside>
+
+      <div class="via-main">
+        <div class="card">
+          <h3 data-i18n="screenTitle">Tùy chỉnh Màn hình TFT — Upload Ảnh tĩnh & GIF (Tối đa 150 frames)</h3>
+          <p class="muted" data-i18n="screenDesc">Chọn ảnh PNG, JPG, WebP hoặc ảnh động GIF từ máy tính. App tự cắt/co giãn về chuẩn 128×128 RGB565 và nạp trực tiếp qua USB HID.</p>
+          <div id="screenWirelessWarn" class="alert alert-warn" style="display:none; font-size:12px; margin-top:8px;" data-i18n="screenWirelessWarn">⚠️ Bạn đang kết nối qua đầu thu 2.4GHz (PID 0x0150). Nạp Ảnh/GIF xuống màn hình TFT chỉ hỗ trợ khi cắm cáp USB có dây (PID 0x019D).</div>
+
+          <div style="display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap; margin-top:10px;">
+            <div class="tft-preview-frame">
+              <canvas id="screenPreviewCanvas" width="128" height="128"></canvas>
+              <span class="muted" style="font-size:11px;">128 × 128 Preview</span>
+            </div>
+
+            <div style="flex:1; min-width:260px; display:flex; flex-direction:column; gap:10px;">
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <input id="screenFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none;" />
+                <button id="btnScreenPickFile" class="btn btn-teal btn-sm" data-i18n="screenPickBtn">📁 Chọn Ảnh / GIF...</button>
+                <button id="btnScreenGenDemoGif" class="btn btn-sm" data-i18n="screenDemoGifBtn">✨ Tạo GIF mẫu (24 frames)</button>
+                <span id="screenFileName" class="muted" style="font-size:12px;" data-i18n="screenNoFile">Chưa chọn tệp nào</span>
+              </div>
+
+              <div class="rgb-row">
+                <label class="muted" style="font-size:12px;" data-i18n="screenFitLabel">Kiểu hiển thị:</label>
+                <select id="screenFitMode">
+                  <option value="cover" data-i18n="screenFitCover">Lấp đầy khung (Crop / Cover)</option>
+                  <option value="contain" data-i18n="screenFitContain">Vừa toàn bộ ảnh (Fit / Contain)</option>
+                </select>
+                <label class="muted" style="font-size:12px;" data-i18n="screenBgLabel">Nền:</label>
+                <input id="screenBgColor" type="color" value="#000000" />
+              </div>
+
+              <div class="setting-row" style="padding:6px 10px;">
+                <label><span data-i18n="screenDelayLabel">Tốc độ GIF (độ trễ mỗi frame):</span> <strong id="screenDelayVal" style="color:var(--via-accent)">80 ms (~12 FPS)</strong></label>
+                <input id="screenDelaySlider" type="range" min="30" max="500" step="10" value="80" />
+              </div>
+
+              <div id="screenProgressWrap" style="display:none; flex-direction:column; gap:5px;">
+                <div style="display:flex; justify-content:space-between; font-size:12px;">
+                  <span id="screenProgressLabel" class="muted">Đang nạp...</span>
+                  <strong id="screenProgressPct" style="color:var(--via-teal)">0%</strong>
+                </div>
+                <div class="macro-mem-track">
+                  <div id="screenProgressBar" class="macro-mem-fill" style="width:0%;"></div>
+                </div>
+              </div>
+
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btnScreenUpload" class="btn btn-primary" disabled data-i18n="screenUploadBtn">🚀 Nạp Ảnh / GIF lên màn hình F75</button>
+                <button id="btnScreenCancel" class="btn btn-danger btn-sm" style="display:none;" data-i18n="screenCancelBtn">⏹ Hủy nạp</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ========== TAB 4: KEY TESTER & CHATTER DETECTOR ========== -->
     <div id="panel-tester" class="via-panel">
       <aside class="via-sidebar">
-        <div class="sidebar-card" style="gap:8px;">
+        <div class="sidebar-card" style="margin-top:0; gap:8px;">
           <strong style="font-size:13px;" data-i18n="testerStatsTitle">Thống kê kiểm tra</strong>
           <div class="tester-stat-row"><span class="muted" data-i18n="testerTestedLabel">Phím đã nhận:</span><strong id="testerTestedCount" style="color:var(--via-ok)">0 / 108</strong></div>
           <div class="tester-stat-row"><span class="muted" data-i18n="testerTotalPressesLabel">Tổng lượt nhấn:</span><strong id="testerTotalPresses">0</strong></div>
@@ -523,7 +603,7 @@
           <div class="tester-stat-row"><span class="muted" data-i18n="testerMinGapLabel">Khoảng ngắn nhất:</span><strong id="testerMinGap">—</strong></div>
         </div>
 
-        <div class="sidebar-card" style="gap:8px;">
+        <div class="sidebar-card" style="margin-top:0; gap:8px;">
           <label class="muted" style="font-size:12px;">
             <span data-i18n="testerThresholdLabel">Ngưỡng Double-Click:</span>
             <strong id="testerThresholdVal" style="color:var(--via-accent)">80 ms</strong>

@@ -13,7 +13,7 @@ const {
 const fs = require("fs");
 const path = require("path");
 
-const NT75_VIDS = new Set([0x320f, 0x0c45]);
+const NT75_VIDS = new Set([0x320f, 0x0c45, 0x258a]);
 const ICON_PATH = path.join(__dirname, "icon.png");
 const TRAY_ICON_PATH = path.join(__dirname, "tray-icon.png");
 
@@ -153,13 +153,20 @@ function setupWebHidPermissions() {
         Array.isArray(d.collections) &&
         d.collections.some((c) => c.usagePage === 0xff1c)
     );
+    const exactF75Col = list.find(
+      (d) =>
+        d.vendorId === 0x258a &&
+        (d.productId === 0x019d || d.productId === 0x0150) &&
+        Array.isArray(d.collections) &&
+        d.collections.some((c) => c.usagePage === 0xff00 && c.usage === 0x0001)
+    );
     const exact = list.find(
       (d) =>
-        d.vendorId === 0x320f &&
-        (d.productId === 0x5055 || d.productId === 0x5001)
+        (d.vendorId === 0x320f && (d.productId === 0x5055 || d.productId === 0x5001)) ||
+        (d.vendorId === 0x258a && (d.productId === 0x019d || d.productId === 0x0150))
     );
     const vendorMatch = list.find((d) => NT75_VIDS.has(d.vendorId));
-    const chosen = exactVendorCol || exact || vendorMatch || list[0];
+    const chosen = exactVendorCol || exactF75Col || exact || vendorMatch || list[0];
     callback(chosen ? chosen.deviceId : "");
   });
 

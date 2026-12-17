@@ -313,6 +313,7 @@
         <button class="sidebar-item" data-sub="perkey" data-i18n="sideLightPerKey">Tô màu từng phím</button>
         <button class="sidebar-item" data-sub="sideled" data-i18n="sideLightEdge">✨ LED viền</button>
         <button class="sidebar-item" data-sub="music" data-i18n="sideLightMusic">🎵 Nháy theo nhạc</button>
+        <button class="sidebar-item" data-sub="livefx" data-i18n="sideLightLiveFx">⚡ Live FX (Nâng cao)</button>
       </aside>
 
       <div class="via-main">
@@ -324,12 +325,12 @@
 
           <div class="setting-row">
             <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="brightnessVal" style="color:var(--via-accent)">4 / 4</strong></label>
-            <input id="lightBrightness" type="range" min="0" max="4" value="4" />
+            <input id="lightBrightness" type="range" min="0" max="4" value="4" data-ideal="3" data-ideal-label="3 / 4" />
           </div>
 
           <div class="setting-row">
             <label><span data-i18n="lightSpeedLabel">Tốc độ hiệu ứng:</span> <strong id="speedVal" style="color:var(--via-accent)">2 / 4</strong></label>
-            <input id="lightSpeed" type="range" min="0" max="4" value="2" />
+            <input id="lightSpeed" type="range" min="0" max="4" value="2" data-ideal="2" data-ideal-label="2 / 4" />
           </div>
 
           <div class="setting-row">
@@ -401,47 +402,30 @@
 
         <div id="light-pane-sideled" style="display:none; flex-direction:column; gap:10px;">
           <div class="card">
-            <h3 data-i18n="sideLedTitle">Tùy chỉnh LED viền (Side / Edge LED — Mode 17)</h3>
-            <p class="muted" data-i18n="sideLedHint">Tính năng mở rộng không có trong app gốc: chỉnh riêng màu sắc, độ sáng, tốc độ và chế độ đa sắc cho dải LED viền của NT75.</p>
+            <h3 data-i18n="sideLedTitle">Tùy chỉnh LED gầm / LED viền (Underglow — 0x1A / 0x1B)</h3>
+            <p class="muted" data-i18n="sideLedHint">Điều khiển trực tiếp 6 chế độ LED gầm (+ Tắt) và độ sáng (0–4) ghi độc lập tại địa chỉ 0x1A–0x1B, không làm thay đổi đèn nền phím chính.</p>
           </div>
 
           <div class="setting-row">
-            <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="sideLedBrightnessVal" style="color:var(--via-accent)">4 / 4</strong></label>
-            <input id="sideLedBrightness" type="range" min="0" max="4" value="4" />
-          </div>
-
-          <div class="setting-row">
-            <label><span data-i18n="lightSpeedLabel">Tốc độ hiệu ứng:</span> <strong id="sideLedSpeedVal" style="color:var(--via-accent)">2 / 4</strong></label>
-            <input id="sideLedSpeed" type="range" min="0" max="4" value="2" />
-          </div>
-
-          <div class="setting-row">
-            <label data-i18n="sideLedMultiColor">Chế độ Đa sắc LED viền (Rainbow)</label>
-            <input id="sideLedMultiColor" type="checkbox" />
-          </div>
-
-          <div class="setting-row">
-            <label data-i18n="sideLedFxLabel">Kiểu hiệu ứng phụ (ZZCC Mode):</label>
-            <select id="sideLedZzccMode" style="min-width:200px;">
-              <option value="0">0 — Mặc định (Default)</option>
-              <option value="1">1 — Mode 1</option>
-              <option value="2">2 — Mode 2</option>
-              <option value="3">3 — Mode 3</option>
-              <option value="4">4 — Mode 4</option>
-              <option value="5">5 — Tắt / Mode 5</option>
+            <label data-i18n="sideLedFxLabel">Chế độ LED gầm (0x1A):</label>
+            <select id="sideLedMode" style="min-width:300px;">
+              <option value="0">1 — Chuyển màu chạy trái → phải (Rainbow Wave)</option>
+              <option value="1">2 — Sáng tĩnh hoàn toàn (Static)</option>
+              <option value="2">3 — Sáng tĩnh nhấp nháy (Static Blink)</option>
+              <option value="3">4 — Chuyển màu cả dãy đứng yên (Spectrum Cycle)</option>
+              <option value="4">5 — Chia đôi chạy đụng nhau đổi hướng &amp; đổi màu (Split Bounce)</option>
+              <option value="5">6 — Chia 2 phần chạy trái → phải &amp; đổi màu (Dual Chase)</option>
+              <option value="6">Tắt LED gầm (Off)</option>
             </select>
           </div>
 
-          <div class="card">
-            <h3 data-i18n="sideLedColorLabel">Màu LED viền (RGB):</h3>
-            <div id="sideLedSwatches" class="swatches"></div>
-            <div class="rgb-row">
-              <input id="sideLedColorPicker" type="color" value="#0099ff" />
-              <label>R <input id="sideLedR" type="number" min="0" max="255" value="0" /></label>
-              <label>G <input id="sideLedG" type="number" min="0" max="255" value="153" /></label>
-              <label>B <input id="sideLedB" type="number" min="0" max="255" value="255" /></label>
-              <button id="btnApplySideLed" class="btn btn-primary" style="margin-left:auto;" data-i18n="sideLedApplyBtn">Lưu LED viền xuống phím</button>
-            </div>
+          <div class="setting-row">
+            <label><span data-i18n="lightBrightnessLabel">Độ sáng:</span> <strong id="sideLedBrightnessVal" style="color:var(--via-accent)">3 / 3</strong></label>
+            <input id="sideLedBrightness" type="range" min="0" max="3" value="3" data-ideal="2" data-ideal-label="2 / 3" />
+          </div>
+
+          <div class="setting-row" style="justify-content:flex-end;">
+            <button id="btnApplySideLed" class="btn btn-primary" data-i18n="sideLedApplyBtn">Lưu LED gầm xuống phím</button>
           </div>
         </div>
 
@@ -493,17 +477,17 @@
 
           <div class="setting-row">
             <label><span data-i18n="musicGainLabel">Thu phóng tín hiệu (Gain):</span> <strong id="musicGainVal" style="color:var(--via-accent)">1.0x</strong></label>
-            <input id="musicGain" type="range" min="0.0" max="2.0" step="0.1" value="1.0" />
+            <input id="musicGain" type="range" min="0.0" max="2.0" step="0.1" value="1.0" data-ideal="1.0" data-ideal-label="1.0x" />
           </div>
 
           <div class="setting-row">
             <label><span data-i18n="musicSensLabel">Độ nhạy âm thanh:</span> <strong id="musicSensitivityVal" style="color:var(--via-accent)">1.4x</strong></label>
-            <input id="musicSensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.4" />
+            <input id="musicSensitivity" type="range" min="0.5" max="3.0" step="0.1" value="1.4" data-ideal="1.4" data-ideal-label="1.4x" />
           </div>
 
           <div class="setting-row">
             <label><span data-i18n="musicSmoothLabel">Độ mượt chuyển động:</span> <strong id="musicSmoothingVal" style="color:var(--via-accent)">65%</strong></label>
-            <input id="musicSmoothing" type="range" min="20" max="90" step="5" value="65" />
+            <input id="musicSmoothing" type="range" min="20" max="90" step="5" value="65" data-ideal="65" data-ideal-label="65%" />
           </div>
 
           <div class="setting-row">
@@ -519,6 +503,63 @@
                 <span data-i18n="musicDemoSoundLabel">Phát loa nhạc mẫu</span>
               </label>
             </div>
+          </div>
+        </div>
+
+        <div id="light-pane-livefx" style="display:none; flex-direction:column; gap:12px;">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 data-i18n="liveFxTitle">Hiệu ứng nâng cao (Live FX — CMD 0x12 RAM)</h3>
+                <p class="muted" data-i18n="liveFxSubtitle">Truyền hiệu ứng động tùy biến trực tiếp vào RAM bàn phím (0 chu kỳ mòn Flash). Chạy mượt cả khi thu nhỏ app xuống khay hệ thống.</p>
+              </div>
+              <span id="liveFxStatusBadge" class="status-pill">
+                <span class="status-dot"></span>
+                <span id="liveFxStatusText" data-i18n="musicStatusIdle">Đang tắt</span>
+              </span>
+            </div>
+
+            <div class="music-controls-bar">
+              <button id="btnLiveFxStart" class="btn btn-primary btn-sm" data-i18n="liveFxBtnStart">▶ Bật Live FX</button>
+              <button id="btnLiveFxStop" class="btn btn-danger btn-sm" style="display:none;" data-i18n="liveFxBtnStop">⏹ Dừng Live FX</button>
+              <button id="btnLiveFxSave" class="btn btn-teal btn-sm" style="margin-left:auto;" data-i18n="liveFxBtnSave">💾 Lưu cấu hình trên app</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="liveFxEffectLabel">Hiệu ứng Live FX:</label>
+            <select id="liveFxEffectSelect" style="min-width:260px;"></select>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="liveFxSpeedLabel">Tốc độ chuyển động:</span> <strong id="liveFxSpeedVal" style="color:var(--via-accent)">1.0x</strong></label>
+            <input id="liveFxSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" data-ideal="1.0" data-ideal-label="1.0x" />
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="liveFxBrightnessLabel">Độ sáng Live FX:</span> <strong id="liveFxBrightnessVal" style="color:var(--via-accent)">100%</strong></label>
+            <input id="liveFxBrightness" type="range" min="10" max="100" step="5" value="100" data-ideal="100" data-ideal-label="100%" />
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="liveFxColorModeLabel">Tùy chỉnh màu sắc:</label>
+            <div class="rgb-row">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                <input id="liveFxCustomColors" type="checkbox" />
+                <span data-i18n="liveFxUseCustomColors">Dùng 2 màu tự chọn</span>
+              </label>
+              <label class="muted"><span data-i18n="liveFxColorALabel">Màu chính</span> <input id="liveFxColorA" type="color" value="#00ff64" /></label>
+              <label class="muted"><span data-i18n="liveFxColorBLabel">Màu nền</span> <input id="liveFxColorB" type="color" value="#001e55" /></label>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label data-i18n="musicFpsLabel">Tốc độ khung hình gửi phím (FPS):</label>
+            <select id="liveFxFpsSelect">
+              <option value="15">15 FPS (Nhẹ)</option>
+              <option value="25" selected>25 FPS (Cân bằng)</option>
+              <option value="30">30 FPS (Mượt cao)</option>
+            </select>
           </div>
         </div>
       </div>
@@ -702,6 +743,7 @@
                 <option value="auto_blur" data-i18n="sysSaveModeAutoBlur">⚡ Tự động áp dụng ngay (Auto-Apply)</option>
               </select>
             </div>
+            <div class="alert alert-warn" style="font-size:12px; margin-top:8px;" data-i18n="sysSaveModeWarn">⚠️ Lưu ý: Hạn chế dùng chế độ Tự động áp dụng (Auto-Apply) vì phần cứng chip bàn phím yếu — ghi Flash liên tục dễ gây giật LED và làm mòn bộ nhớ Flash nhanh hơn. Khuyến nghị giữ chế độ Thủ công.</div>
           </div>
 
           <div class="setting-row">

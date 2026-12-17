@@ -135,6 +135,8 @@ export class MusicLedEngine {
       const nx = Math.max(0, Math.min(1, cx / 16.25));
       const ny = Math.max(0, Math.min(1, k.row / 5)); // 0=top row, 1=bottom row
       const col = Math.min(15, Math.max(0, Math.floor(nx * 16)));
+      const colStart = Math.min(15, Math.max(0, Math.floor((k.x / 16.25) * 16)));
+      const colEnd = Math.min(15, Math.max(colStart, Math.floor(((k.x + k.w - 0.01) / 16.25) * 16)));
       const dx = (cx - 8.125) / 8.125;
       const dy = (k.row - 2.5) / 2.5;
       const dist = Math.sqrt(dx * dx + dy * dy);
@@ -142,7 +144,7 @@ export class MusicLedEngine {
       // Columns 1..6 sit above Spacebar (rows 4..0), while columns 0 & 7 span rows 5..0
       const maxRowForCol = fingerCol === 0 || fingerCol === 7 ? 5 : 4;
       const fingerRowFromBottom = fingerCol === 8 ? 0 : Math.max(0, Math.min(1, (maxRowForCol - k.row) / maxRowForCol));
-      return { uiIndex: k.uiIndex, row: k.row, nx, ny, col, dist, fingerCol, fingerRowFromBottom };
+      return { uiIndex: k.uiIndex, row: k.row, w: k.w, nx, ny, col, colStart, colEnd, dist, fingerCol, fingerRowFromBottom };
     });
   }
 
@@ -193,10 +195,10 @@ export class MusicLedEngine {
           },
           systemAudio: "include",
         });
-        // Discard video track immediately — we only need audio
+        // Mute video track instead of stopping it (stopping video track on Windows Chromium
+        // can immediately terminate the paired system audio capture track!)
         stream.getVideoTracks().forEach((vt) => {
-          vt.stop();
-          stream.removeTrack(vt);
+          vt.enabled = false;
         });
         const audioTracks = stream.getAudioTracks();
         if (audioTracks.length === 0) {
@@ -431,7 +433,7 @@ export class MusicLedEngine {
         : Math.min(1, Math.pow(gated, 1.15) * this.sensitivity * gainMul * lift);
       this.bands[b] = val < 0.015 ? 0 : val;
       if (this.bands[b] > this.peaks[b]) this.peaks[b] = this.bands[b];
-      else this.peaks[b] = Math.max(0, this.peaks[b] - 0.028);
+      else this.peaks[b] = Math.max(0, this.peaks[b] - 0.021);
     }
 
     const bass = (this.bands[0] + this.bands[1] + this.bands[2]) / 3;
@@ -504,34 +506,81 @@ export class MusicLedEngine {
       }
     }
 
-    // Temporal RGB smoothing factors: fast attack, silky decay controlled by this.smoothing
-    const smoothFactor = Math.max(0.15, Math.min(0.88, this.smoothing * 0.82));
-    const attackAlpha = 1 - smoothFactor * 0.42;
-    const decayAlpha = 1 - smoothFactor;
+    // Temporal RGB smoothing factors: snappy attack on beat, ~1.5x smoother fade-out decay
+    const smoothFactor = Math.max(0.15, Math.min(0.90, this.smoothing * 0.84));
+    const attackAlpha = 1 - smoothFactor * 0.38;
+    const decayAlpha = Math.max(0.10, Math.min(0.42, (1 - smoothFactor) * 0.68));
+
+    // Precompute crisp horizontal (row-based) jagged EQ lengths (0..16 keys) for "spectrum"
+    // Each of the 6 rows has its own frequency band, with clear ~2-key horizontal zig-zag separation
+    let spectrumRowReach = null;
+    let spectrumRowPeaks = null;
+    if (this.style === "spectrum") {
+      // Map 6 rows (row 0 = F-row Treble .. row 5 = Space Sub-bass) to the 16 FFT bands
+      const rowBandRanges = [
+        [13, 15, 0.84], // Row 0 (F1-F12): Treble — lower
+        [10, 12, 1.14], // Row 1 (1-0): High-Mid — strong
+        [7, 9, 1.16],   // Row 2 (QWERTY): Mid — clearly higher than F-row
+        [4, 6, 0.96],   // Row 3 (ASDF): Low-Mid
+        [2, 3, 1.05],   // Row 4 (ZXCV): Bass
+        [0, 1, 0.90],   // Row 5 (Space): Sub-bass — reaches Space cleanly on beats
+      ];
+      const rowZigZag = [-1.1, 1.1, -0.35, -1.15, 1.05, -0.4];
+      const rawRowVals = new Float32Array(6);
+      spectrumRowPeaks = new Float32Array(6);
+      for (let r = 0; r < 6; r++) {
+        const [b0, b1, mul] = rowBandRanges[r];
+        let sum = 0;
+        let pSum = 0;
+        const cnt = b1 - b0 + 1;
+        for (let b = b0; b <= b1; b++) {
+          sum += this.bands[b];
+          pSum += this.peaks[b];
+        }
+        const v = (sum / cnt) * mul;
+        rawRowVals[r] = v <= 0.025 ? 0 : Math.min(1, v);
+        spectrumRowPeaks[r] = Math.min(1, (pSum / cnt) * mul);
+      }
+
+      spectrumRowReach = new Float32Array(6);
+      for (let r = 0; r < 6; r++) {
+        const v = rawRowVals[r];
+        if (v <= 0) {
+          spectrumRowReach[r] = 0;
+          continue;
+        }
+        const up = r > 0 ? rawRowVals[r - 1] : v;
+        const dn = r < 5 ? rawRowVals[r + 1] : v;
+        const localAvg = (up + v + dn) / 3;
+        // Amplify row-to-row contrast + tuned zig-zag offset between adjacent rows
+        const localContrast = (v - localAvg) * 2.2;
+        const zigzagU = rowZigZag[r] * Math.min(1, v * 1.6);
+        const baseKeys = Math.pow(v, 0.78) * 14.5 + localContrast * 4.5 + zigzagU;
+        spectrumRowReach[r] = Math.max(1, Math.min(16.25, Math.round(baseKeys)));
+      }
+    }
 
     for (const k of this.keyCoords) {
       let intensity = 0;
       let colorPos = k.nx;
 
       if (this.style === "spectrum") {
-        // Classic NT75 Pro EQ bars with fractional row anti-aliasing (no harsh pixel step), strictly 0 when silent
-        const level = this.bands[k.col];
-        const rowBottom = (5 - k.row) / 6;
-        const rowStep = 1 / 6;
-        const height = level * 1.12;
-        if (level > 0.015 && height > rowBottom) {
-          const frac = Math.min(1, (height - rowBottom) / rowStep);
-          intensity = Math.pow(frac, 0.78);
-        } else {
-          // Soft anti-aliased peak-hold dot
-          const peakPos = this.peaks[k.col];
-          const rowCenter = rowBottom + rowStep * 0.5;
-          const peakDist = Math.abs(rowCenter - peakPos);
-          if (peakPos > 0.1 && peakDist < rowStep * 0.85) {
-            intensity = Math.max(intensity, (1 - peakDist / (rowStep * 0.85)) * 0.8);
-          }
+        // Horizontal 6-row jagged Equalizer (Left -> Right) with crisp ~2-key row separation
+        const reach = spectrumRowReach[k.row];
+        const keyPosU = k.nx * 16.25; // physical center x in key units (Space = 6.875u)
+        const peakU = spectrumRowPeaks[k.row] > 0.12
+          ? Math.min(16.25, Math.round(Math.pow(spectrumRowPeaks[k.row], 0.78) * 15))
+          : 0;
+
+        if (reach > 0 && keyPosU <= reach) {
+          const isTip = reach - keyPosU < 1.15;
+          intensity = isTip ? 1.0 : 0.86;
+          if (k.row === 5) intensity *= 0.75; // Keep Spacebar row slightly softer
+        } else if (peakU > reach + 0.5 && Math.abs(keyPosU - peakU) < 0.75) {
+          // Crisp 1-key peak-hold dot ahead of the bar
+          intensity = k.row === 5 ? 0.45 : 0.6;
         }
-        colorPos = this.palette === "fire" ? rowBottom + rowStep * 0.5 : (k.nx * 0.85 + (1 - k.ny) * 0.15);
+        colorPos = this.palette === "fire" ? k.nx : (k.ny * 0.65 + k.nx * 0.35);
       } else if (this.style === "finger_cols") {
         // 10-Finger slanted columns with fractional row anti-aliasing, strictly 0 when silent
         if (k.fingerCol === 8) {
@@ -605,6 +654,12 @@ export class MusicLedEngine {
         colorPos = sp ? sp.pos : k.nx;
       }
 
+      // Hardware LED low-end cutoff (~5% of max 255 = 13) to prevent dim/muddy LED glow
+      const LED_MIN_CUTOFF = 13; // ~0.05 * 255
+      if (this.bgOff && intensity < 0.05) {
+        intensity = 0;
+      }
+
       const target = this._paletteColor(colorPos, intensity, k.fingerCol);
       const prev = this.prevColors.get(k.uiIndex);
       if (prev) {
@@ -614,15 +669,23 @@ export class MusicLedEngine {
         let nr = prev.r + (target.r - prev.r) * a;
         let ng = prev.g + (target.g - prev.g) * a;
         let nb = prev.b + (target.b - prev.b) * a;
-        // Snap cleanly to pure 0 when silent so LEDs turn completely off
-        if (targetLum === 0 && nr < 2 && ng < 2 && nb < 2) {
+        const maxCh = Math.max(nr, ng, nb);
+        // Snap cleanly to pure 0 when decaying below 5% threshold so LEDs turn completely off
+        if (this.bgOff && targetLum === 0 && maxCh < LED_MIN_CUTOFF) {
           nr = 0; ng = 0; nb = 0;
         }
         prev.r = nr; prev.g = ng; prev.b = nb;
-        out[k.uiIndex] = { r: clamp255(nr), g: clamp255(ng), b: clamp255(nb) };
+        if (this.bgOff && Math.max(nr, ng, nb) < LED_MIN_CUTOFF) {
+          out[k.uiIndex] = { r: 0, g: 0, b: 0 };
+        } else {
+          out[k.uiIndex] = { r: clamp255(nr), g: clamp255(ng), b: clamp255(nb) };
+        }
       } else {
-        this.prevColors.set(k.uiIndex, { r: target.r, g: target.g, b: target.b });
-        out[k.uiIndex] = target;
+        const initColor = this.bgOff && Math.max(target.r, target.g, target.b) < LED_MIN_CUTOFF
+          ? { r: 0, g: 0, b: 0 }
+          : target;
+        this.prevColors.set(k.uiIndex, { r: initColor.r, g: initColor.g, b: initColor.b });
+        out[k.uiIndex] = initColor;
       }
     }
 

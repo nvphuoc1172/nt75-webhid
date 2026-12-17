@@ -128,6 +128,8 @@ const MOD_UI_KEYS = new Set([
 const state = {
   lang: localStorage.getItem("nt75_lang") === "en" ? "en" : "vi",
   themePref: localStorage.getItem("nt75_theme") || "system", // "system" | "dark" | "light"
+  themeAccent: localStorage.getItem("nt75_theme_accent") || "#e05a6d",
+  themeFont: localStorage.getItem("nt75_theme_font") || "system",
   activeTab: "keymap",
   profileIndex: 0,
   activeLayer: 0,
@@ -401,6 +403,50 @@ function updateConnectionUI() {
 /* ==================== SCULPTED VIA KEYBOARD VISUAL ==================== */
 const themeMediaQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
+const THEME_FONT_STACKS = {
+  system: '"Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif',
+  bahnschrift: '"Bahnschrift", "Montserrat", "DIN Alternate", sans-serif',
+  verdana: '"Verdana", "Inter", "Geneva", sans-serif',
+  trebuchet: '"Trebuchet MS", "Roboto", "Tahoma", sans-serif',
+  serif: '"Times New Roman", "Palatino Linotype", serif',
+  mono: '"Consolas", "JetBrains Mono", "Cascadia Code", "Courier New", monospace',
+  hand: '"Segoe Print", "Comic Sans MS", cursive, sans-serif',
+};
+
+function applyThemeAccent(hex = state.themeAccent) {
+  const clean = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toLowerCase() : "#e05a6d";
+  state.themeAccent = clean;
+  try { localStorage.setItem("nt75_theme_accent", clean); } catch (_) {}
+  const r = parseInt(clean.slice(1, 3), 16);
+  const g = parseInt(clean.slice(3, 5), 16);
+  const b = parseInt(clean.slice(5, 7), 16);
+  const root = document.documentElement;
+  const isLight = root.dataset.theme === "light";
+  const hr = isLight ? Math.max(0, r - 18) : Math.min(255, r + 18);
+  const hg = isLight ? Math.max(0, g - 18) : Math.min(255, g + 18);
+  const hb = isLight ? Math.max(0, b - 18) : Math.min(255, b + 18);
+  root.style.setProperty("--via-accent", clean);
+  root.style.setProperty("--via-accent-hover", `rgb(${hr}, ${hg}, ${hb})`);
+  root.style.setProperty("--via-accent-soft", `rgba(${r}, ${g}, ${b}, ${isLight ? 0.13 : 0.17})`);
+  root.style.setProperty("--via-accent-border", `rgba(${r}, ${g}, ${b}, 0.58)`);
+  root.style.setProperty("--via-accent-glow", `rgba(${r}, ${g}, ${b}, 0.45)`);
+
+  if ($("themeAccentPicker")) $("themeAccentPicker").value = clean;
+  if ($("themeAccentSwatches")) {
+    $("themeAccentSwatches").querySelectorAll(".accent-dot").forEach((dot) => {
+      dot.classList.toggle("active", (dot.dataset.accent || "").toLowerCase() === clean);
+    });
+  }
+}
+
+function applyThemeFont(fontId = state.themeFont) {
+  const key = THEME_FONT_STACKS[fontId] ? fontId : "system";
+  state.themeFont = key;
+  try { localStorage.setItem("nt75_theme_font", key); } catch (_) {}
+  document.body.style.fontFamily = THEME_FONT_STACKS[key];
+  if ($("themeFontSelect")) $("themeFontSelect").value = key;
+}
+
 function applyTheme(pref = state.themePref) {
   const valid = ["system", "dark", "light"];
   const chosen = valid.includes(pref) ? pref : "system";
@@ -413,12 +459,16 @@ function applyTheme(pref = state.themePref) {
       ? (themeMediaQuery && themeMediaQuery.matches ? "light" : "dark")
       : chosen;
   document.documentElement.dataset.theme = resolved;
-  const toggle = $("themeToggle");
-  if (toggle) {
-    toggle.querySelectorAll("button[data-theme-pref]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.themePref === chosen);
-    });
+  for (const containerId of ["themeToggle", "sysThemeModeGroup"]) {
+    const el = $(containerId);
+    if (el) {
+      el.querySelectorAll("button[data-theme-pref]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.themePref === chosen);
+      });
+    }
   }
+  applyThemeAccent(state.themeAccent);
+  applyThemeFont(state.themeFont);
 }
 
 if (themeMediaQuery) {
@@ -3401,6 +3451,7 @@ function switchSysSubTab(sub) {
     b.classList.toggle("active", b.dataset.sub === sub);
   });
   $("sys-pane-hw").style.display = sub === "hw" ? "flex" : "none";
+  if ($("sys-pane-appearance")) $("sys-pane-appearance").style.display = sub === "appearance" ? "flex" : "none";
   $("sys-pane-io").style.display = sub === "io" ? "flex" : "none";
   $("sys-pane-diag").style.display = sub === "diag" ? "flex" : "none";
 }
@@ -3408,9 +3459,30 @@ function switchSysSubTab(sub) {
 function wireEvents() {
   if (!("hid" in navigator)) $("webhidWarning").style.display = "block";
 
-  if ($("themeToggle")) {
-    $("themeToggle").querySelectorAll("button[data-theme-pref]").forEach((btn) => {
-      btn.addEventListener("click", () => applyTheme(btn.dataset.themePref));
+  for (const containerId of ["themeToggle", "sysThemeModeGroup"]) {
+    if ($(containerId)) {
+      $(containerId).querySelectorAll("button[data-theme-pref]").forEach((btn) => {
+        btn.addEventListener("click", () => applyTheme(btn.dataset.themePref));
+      });
+    }
+  }
+  if ($("themeAccentSwatches")) {
+    $("themeAccentSwatches").querySelectorAll(".accent-dot").forEach((dot) => {
+      dot.addEventListener("click", () => applyThemeAccent(dot.dataset.accent));
+    });
+  }
+  if ($("themeAccentPicker")) {
+    $("themeAccentPicker").addEventListener("input", (e) => applyThemeAccent(e.target.value));
+  }
+  if ($("themeFontSelect")) {
+    $("themeFontSelect").addEventListener("change", (e) => applyThemeFont(e.target.value));
+  }
+  if ($("btnResetAppearance")) {
+    $("btnResetAppearance").addEventListener("click", () => {
+      applyTheme("system");
+      applyThemeAccent("#e05a6d");
+      applyThemeFont("system");
+      showToast("Đã khôi phục giao diện mặc định.");
     });
   }
   $("langVi").addEventListener("click", () => {

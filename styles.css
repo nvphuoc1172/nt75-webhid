@@ -17,6 +17,8 @@
   --via-accent: #e05a6d;
   --via-accent-hover: #ee6c7e;
   --via-accent-soft: rgba(224, 90, 109, 0.16);
+  --via-accent-border: rgba(224, 90, 109, 0.55);
+  --via-accent-glow: rgba(224, 90, 109, 0.45);
   --via-teal: #2dd4bf;
   --via-purple: #a855f7;
   --via-purple-soft: rgba(168, 85, 247, 0.18);
@@ -94,8 +96,8 @@ button, input, select {
   color: var(--via-accent);
   width: 34px;
   height: 34px;
-  border: 1.5px solid rgba(224, 90, 109, 0.55);
-  background: rgba(224, 90, 109, 0.1);
+  border: 1.5px solid var(--via-accent-border);
+  background: var(--via-accent-soft);
   border-radius: 8px;
   display: inline-flex;
   align-items: center;
@@ -704,7 +706,7 @@ button, input, select {
 
 .keycap.selected {
   z-index: 8;
-  box-shadow: 0 0 0 2px var(--via-accent), 0 0 16px rgba(224, 90, 109, 0.5);
+  box-shadow: 0 0 0 2px var(--via-accent), 0 0 16px var(--via-accent-glow);
 }
 
 .keycap.selected .keycap-dish {
@@ -1395,7 +1397,7 @@ input[type="range"] {
 .macro-icon-btn:hover:not(:disabled) {
   color: var(--text);
   border-color: var(--via-accent);
-  background: rgba(224, 90, 109, 0.12);
+  background: var(--via-accent-soft);
 }
 
 .macro-icon-btn:disabled {
@@ -1892,7 +1894,7 @@ select {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 select:hover:not(:disabled) {
-  border-color: rgba(224, 90, 109, 0.55);
+  border-color: var(--via-accent-border);
   background-color: #202330;
 }
 select:focus {
@@ -2061,4 +2063,79 @@ select option:checked {
 }
 :root[data-theme="light"] .layer-fn-banner .muted {
   color: #6b21a8 !important;
+}
+:root[data-theme="light"] .via-stage {
+  background:
+    radial-gradient(ellipse at 50% 55%, #f5f7fc 0%, #dde3ef 76%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(203, 213, 225, 0.35) 100%);
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="light"] .via-layer-label {
+  color: #475569;
+}
+:root[data-theme="light"] .case-dot {
+  border-color: rgba(15, 23, 42, 0.3);
+}
+:root[data-theme="light"] .case-dot.active {
+  border-color: #0f172a;
+}
+/* Keep virtual keycap & knob legends crisp white on dark keycap dishes in Light Theme */
+:root[data-theme="light"] .keycap,
+:root[data-theme="light"] .keycap-dish,
+:root[data-theme="light"] .keycap-main,
+:root[data-theme="light"] .keycap-label,
+:root[data-theme="light"] .knob-widget,
+:root[data-theme="light"] .knob-label {
+  color: #f1f3f8;
+}
+:root[data-theme="light"] .keycap-sub,
+:root[data-theme="light"] .keycap-mod,
+:root[data-theme="light"] .knob-sub {
+  color: #b8bed0;
+}
+:root[data-theme="light"] .keycap.is-trns .keycap-main {
+  color: #9ca3b8;
+}
+:root[data-theme="light"] .sidebar-item.active {
+  color: var(--via-accent);
+  font-weight: 700;
+}
+:root[data-theme="light"] .kc-tile {
+  background: #ffffff;
+  color: #181b26;
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 0 #cbd5e1;
+}
+:root[data-theme="light"] .kc-tile:hover {
+  border-color: var(--via-accent);
+  background: var(--via-accent-soft);
+  color: #0f172a;
+}
+:root[data-theme="light"] .kc-tile small {
+  color: #64748b;
+}
+
+/* Theme Appearance Accent Swatches */
+.accent-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: var(--accent-swatch);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.accent-dot:hover {
+  transform: scale(1.12);
+}
+.accent-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--via-accent);
+}
+:root[data-theme="light"] .accent-dot {
+  border-color: rgba(15, 23, 42, 0.22);
+}
+:root[data-theme="light"] .accent-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #0f172a;
 }

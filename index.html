@@ -791,6 +791,7 @@
     <div id="panel-system" class="via-panel">
       <aside class="via-sidebar" id="sysSubTabs">
         <button class="sidebar-item active" data-sub="hw" data-i18n="sideSysHw">Cài đặt phần cứng</button>
+        <button class="sidebar-item" data-sub="appearance">🎨 Giao diện & Theme</button>
         <button class="sidebar-item" data-sub="io" data-i18n="sideSysIo">Lưu / Nhập / Xuất</button>
         <button id="btnSysDiagTab" class="sidebar-item" data-sub="diag" data-i18n="sideSysDiag" style="display:none;">Ma trận & Log HID</button>
       </aside>
@@ -879,6 +880,58 @@
               <div class="fn-guide-item"><kbd>Fn + Del</kbd><span>Chuyển màu đèn nền (tương tự Fn + →)</span></div>
               <div class="fn-guide-item"><kbd>Núm xoay (Knob)</kbd><span>Xoay / Nhấn để điều khiển và chuyển menu trên màn hình TFT 128×128</span></div>
               <div class="fn-guide-item"><kbd>Fn + Esc (giữ 3s)</kbd><span>Khôi phục mặc định phần cứng</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="sys-pane-appearance" style="display:none; flex-direction:column; gap:12px;">
+          <div class="card">
+            <h3>🎨 Cài đặt Giao diện & Theme ứng dụng</h3>
+            <p class="muted">Tùy biến giao diện Sáng / Tối, màu nhấn chủ đạo và phông chữ cho toàn bộ app (100% offline, không ảnh hưởng đến giao thức bàn phím).</p>
+
+            <div class="setting-row" style="margin-top:8px;">
+              <label>Chế độ Sáng / Tối:</label>
+              <div id="sysThemeModeGroup" class="chip-grid">
+                <button type="button" class="chip active" data-theme-pref="system">◐ Theo trình duyệt (Auto)</button>
+                <button type="button" class="chip" data-theme-pref="dark">☾ Tối (Dark)</button>
+                <button type="button" class="chip" data-theme-pref="light">☀ Sáng (Light)</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <label>Màu chủ đạo (Nút bấm, viền, tab đang chọn):</label>
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div id="themeAccentSwatches" style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                  <button type="button" class="accent-dot active" data-accent="#e05a6d" title="VIA Coral Pink" style="--accent-swatch:#e05a6d;"></button>
+                  <button type="button" class="accent-dot" data-accent="#0ea5e9" title="Ocean Blue" style="--accent-swatch:#0ea5e9;"></button>
+                  <button type="button" class="accent-dot" data-accent="#14b8a6" title="Cyber Teal" style="--accent-swatch:#14b8a6;"></button>
+                  <button type="button" class="accent-dot" data-accent="#10b981" title="Emerald Green" style="--accent-swatch:#10b981;"></button>
+                  <button type="button" class="accent-dot" data-accent="#8b5cf6" title="Electric Violet" style="--accent-swatch:#8b5cf6;"></button>
+                  <button type="button" class="accent-dot" data-accent="#f59e0b" title="Sunset Amber" style="--accent-swatch:#f59e0b;"></button>
+                  <button type="button" class="accent-dot" data-accent="#ef4444" title="Crimson Red" style="--accent-swatch:#ef4444;"></button>
+                </div>
+                <label class="muted" style="display:inline-flex; align-items:center; gap:6px; font-size:12px; margin-left:6px;">
+                  Tự chọn:
+                  <input id="themeAccentPicker" type="color" value="#e05a6d" />
+                </label>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <label>Phông chữ giao diện (Font Family):</label>
+              <select id="themeFontSelect" style="min-width:260px;">
+                <option value="system">Mặc định hiện đại (Segoe UI / System)</option>
+                <option value="bahnschrift">Kỹ thuật hình học (Bahnschrift / Montserrat)</option>
+                <option value="verdana">Rộng dễ đọc (Verdana / Inter)</option>
+                <option value="trebuchet">Năng động gọn nét (Trebuchet MS / Roboto)</option>
+                <option value="serif">Cổ điển có chân (Times New Roman / Palatino)</option>
+                <option value="mono">Lập trình vuông nét (Consolas / JetBrains Mono)</option>
+                <option value="hand">Nét viết tay vui nhộn (Segoe Print / Comic Sans)</option>
+              </select>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+              <button id="btnResetAppearance" class="btn btn-sm" type="button">↺ Khôi phục giao diện mặc định</button>
             </div>
           </div>
         </div>

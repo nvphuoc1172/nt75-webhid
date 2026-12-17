@@ -229,7 +229,7 @@ export class LiveFxEngine {
   triggerKeyPulse(uiIndex) {
     const k = this._keyByUi && this._keyByUi.get(uiIndex);
     if (!k) return;
-    this._keyPulses.push({ uiIndex: k.uiIndex, cx: k.cx, row: k.row, t0: this._t });
+    this._keyPulses.push({ uiIndex: k.uiIndex, cx: k.cx, row: k.row, t0: this.simTime });
     if (this._keyPulses.length > 24) this._keyPulses.shift();
   }
 
@@ -356,7 +356,7 @@ export class LiveFxEngine {
 
     const needMatrix =
       (this.mode === "single" && this.effect === "matrix") ||
-      (this.mode === "layers" && this.layers.some((l) => l.enabled && l.effect === "matrix"));
+      (this.mode === "layers" && this.layers.some((l) => l.enabled && (l.effect === "matrix" || l.effect === "basic_rain")));
     const needMeteor =
       (this.mode === "single" && this.effect === "meteor") ||
       (this.mode === "layers" && this.layers.some((l) => l.enabled && l.effect === "meteor"));
@@ -440,7 +440,7 @@ export class LiveFxEngine {
     if (effect === "basic_reaction" || effect === "basic_ripples" || effect === "basic_rowflash") {
       const base = custom ? cA : { r: 255, g: 255, b: 255 };
       let best = 0;
-      const nowT = this._t;
+      const nowT = this.simTime;
       for (let i = this._keyPulses.length - 1; i >= 0; i--) {
         const p = this._keyPulses[i];
         const age = nowT - p.t0;

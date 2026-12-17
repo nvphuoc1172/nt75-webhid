@@ -1,8 +1,11 @@
 /**
- * NT75 — Custom Live FX Engine (CMD 0x12 RAM Streaming, Zero Flash Wear)
+ * NT75 & F-englingdu F75 — Custom Live FX & Multi-Layer Overlay Engine
+ * Streams real-time RGB to RAM (NT75 CMD 0x12 / F75 CMD 0x08) — Zero Flash Wear!
  * 100% Offline • Zero External Libraries • Runs smoothly in background via Web Worker
  */
 import { NT75_LAYOUT } from "./layout.js";
+
+export const LIVE_FX_MAX_LAYERS = 8;
 
 export const LIVE_FX_EFFECTS = [
   { id: "matrix", vi: "Mưa Ma Trận (Matrix Rain)", en: "Matrix Rain" },
@@ -13,6 +16,51 @@ export const LIVE_FX_EFFECTS = [
   { id: "heartbeat", vi: "Trái tim đập (Heartbeat 2D)", en: "2D Heartbeat Pulse" },
 ];
 
+export const LIVE_FX_LAYER_CATEGORIES = [
+  { id: "basic", vi: "Hiệu ứng cơ bản", en: "Basic Effects" },
+  { id: "helper", vi: "Hiệu ứng bổ trợ", en: "Overlay Helpers" },
+  { id: "single", vi: "Live FX đơn lớp", en: "Single Live FX" },
+];
+
+export const LIVE_FX_LAYER_EFFECTS = [
+  // 1. Hiệu ứng cơ bản (mặc định màu Trắng #FFFFFF + nền trong suốt để ghép lớp cực sạch)
+  { id: "basic_rain", category: "basic", vi: "Mưa rơi (Rain Drops)", en: "Rain Drops" },
+  { id: "basic_stars", category: "basic", vi: "Sao lấp lánh (Stars Twinkle)", en: "Stars Twinkle" },
+  { id: "basic_snake", category: "basic", vi: "Rắn săn mồi (Retro Snake)", en: "Retro Snake" },
+  { id: "basic_scan", category: "basic", vi: "Quét sáng ngang (Retinue Scanning)", en: "Retinue Scanning" },
+  { id: "basic_sine", category: "basic", vi: "Sóng hình Sin (Sine Wave)", en: "Sine Wave" },
+  { id: "basic_reaction", category: "basic", vi: "Phản hồi phím (Reaction)", en: "Key Reaction" },
+  { id: "basic_ripples", category: "basic", vi: "Gợn sóng khi nhấn (Ripples)", en: "Key Ripples" },
+  { id: "basic_rowflash", category: "basic", vi: "Tia sáng theo hàng (Row Flash)", en: "Row Flash" },
+
+  // 2. Hiệu ứng bổ trợ (chuyên ghép lớp / nhấn vùng)
+  { id: "wave", category: "helper", vi: "Sóng cầu vồng (Rainbow Wave)", en: "Rainbow Wave" },
+  { id: "breath", category: "helper", vi: "Nhịp thở màu (Breath Pulse)", en: "Breath Pulse" },
+  { id: "sparkle", category: "helper", vi: "Lấp lánh ngẫu nhiên (Sparkle)", en: "Random Sparkle" },
+  { id: "solid", category: "helper", vi: "Màu tĩnh / Nhấn vùng (Solid)", en: "Solid Highlight" },
+
+  // 3. Hiệu ứng Live FX đơn lớp
+  ...LIVE_FX_EFFECTS.map((fx) => ({ ...fx, category: "single" })),
+];
+
+export const LIVE_FX_BLEND_MODES = [
+  { id: "normal", vi: "Normal (Đè lớp)", en: "Normal" },
+  { id: "add", vi: "Add (Cộng sáng)", en: "Add (Glow)" },
+  { id: "screen", vi: "Screen (Hòa sáng dịu)", en: "Screen" },
+  { id: "multiply", vi: "Multiply (Nhân lọc màu)", en: "Multiply" },
+];
+
+export const LIVE_FX_ZONES = [
+  { id: "all", vi: "Toàn bộ bàn phím", en: "Full Keyboard" },
+  { id: "wasd", vi: "Cụm phím WASD", en: "WASD Cluster" },
+  { id: "arrows", vi: "Cụm mũi tên (Arrows)", en: "Arrow Keys" },
+  { id: "frow", vi: "Hàng F (Esc – F12)", en: "Function Row (Esc–F12)" },
+  { id: "alphas", vi: "Khu vực phím chữ (A–Z)", en: "Alpha Keys (A–Z)" },
+  { id: "mods", vi: "Phím chức năng (Modifiers)", en: "Modifiers" },
+  { id: "center", vi: "Vùng trung tâm (Heart/Center)", en: "Center Zone" },
+  { id: "custom", vi: "✨ Chọn phím tùy chỉnh...", en: "✨ Custom Selected Keys..." },
+];
+
 // Centered 5-row flat 2D heart (Rows 1..5 starting from Space)
 const HEART_UI_SET = new Set([
   25, 26, 28, 29,              // Row 1: 4, 5  (gap 6)  7, 8
@@ -21,6 +69,51 @@ const HEART_UI_SET = new Set([
   88, 89, 90,                  // Row 4: V, B, N
   108,                         // Row 5: Space
 ]);
+
+const ZONE_SETS = {
+  wasd: new Set([44, 64, 65, 66]),
+  arrows: new Set([96, 113, 114, 115]),
+  frow: new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+  alphas: new Set([
+    43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+    64, 65, 66, 67, 68, 69, 70, 71, 72,
+    85, 86, 87, 88, 89, 90, 91,
+  ]),
+  mods: new Set([34, 42, 63, 75, 84, 95, 105, 106, 107, 108, 109, 110, 112]),
+  center: HEART_UI_SET,
+};
+
+export function createLiveFxLayer(overrides = {}) {
+  return {
+    id: overrides.id || `l_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    enabled: overrides.enabled !== undefined ? Boolean(overrides.enabled) : true,
+    effect: overrides.effect || "aurora",
+    blend: overrides.blend || "add",
+    opacity: overrides.opacity !== undefined ? clamp01(Number(overrides.opacity)) : 1.0,
+    speed: overrides.speed !== undefined ? Math.max(0.2, Math.min(3.0, Number(overrides.speed))) : 1.0,
+    useCustomColors: Boolean(overrides.useCustomColors),
+    colorA: overrides.colorA ? { ...overrides.colorA } : { r: 0, g: 229, b: 255 },
+    colorB: overrides.colorB ? { ...overrides.colorB } : { r: 120, g: 0, b: 255 },
+    zone: overrides.zone || "all",
+    customKeys: Array.isArray(overrides.customKeys) ? overrides.customKeys.map(Number) : [],
+  };
+}
+
+export const LIVE_FX_PRESETS = {
+  cyberpunk: () => [
+    createLiveFxLayer({ effect: "aurora", blend: "normal", opacity: 0.75, speed: 0.8, zone: "all" }),
+    createLiveFxLayer({ effect: "matrix", blend: "add", opacity: 0.9, speed: 1.2, useCustomColors: true, colorA: { r: 0, g: 255, b: 170 }, colorB: { r: 0, g: 0, b: 0 }, zone: "all" }),
+  ],
+  ember_meteor: () => [
+    createLiveFxLayer({ effect: "fire", blend: "normal", opacity: 0.85, speed: 1.0, zone: "all" }),
+    createLiveFxLayer({ effect: "meteor", blend: "screen", opacity: 1.0, speed: 1.3, useCustomColors: true, colorA: { r: 90, g: 220, b: 255 }, colorB: { r: 0, g: 0, b: 0 }, zone: "all" }),
+  ],
+  gaming_wasd: () => [
+    createLiveFxLayer({ effect: "plasma", blend: "normal", opacity: 0.45, speed: 0.7, zone: "all" }),
+    createLiveFxLayer({ effect: "solid", blend: "normal", opacity: 1.0, useCustomColors: true, colorA: { r: 255, g: 45, b: 85 }, colorB: { r: 0, g: 0, b: 0 }, zone: "wasd" }),
+    createLiveFxLayer({ effect: "breath", blend: "add", opacity: 0.95, speed: 1.4, useCustomColors: true, colorA: { r: 0, g: 230, b: 255 }, colorB: { r: 0, g: 0, b: 0 }, zone: "arrows" }),
+  ],
+};
 
 function clamp255(v) {
   return v < 0 ? 0 : v > 255 ? 255 : v | 0;
@@ -58,9 +151,26 @@ function lerpRgb(a, b, t) {
   };
 }
 
+function blendChannel(base, top, mode) {
+  if (mode === "add") return Math.min(255, base + top);
+  if (mode === "screen") return 255 - ((255 - base) * (255 - top)) / 255;
+  if (mode === "multiply") return (base * top) / 255;
+  return top; // normal
+}
+
+function isKeyInLayerZone(uiIndex, layer) {
+  if (!layer || !layer.zone || layer.zone === "all") return true;
+  if (layer.zone === "custom") {
+    return Array.isArray(layer.customKeys) && layer.customKeys.includes(uiIndex);
+  }
+  const set = ZONE_SETS[layer.zone];
+  return set ? set.has(uiIndex) : true;
+}
+
 export class LiveFxEngine {
   constructor() {
     this.running = false;
+    this.mode = "single"; // "single" | "layers"
     this.effect = "matrix";
     this.speed = 1.0; // 0.3 .. 3.0
     this.brightness = 1.0; // 0.1 .. 1.0
@@ -68,6 +178,9 @@ export class LiveFxEngine {
     this.useCustomColors = false;
     this.colorA = { r: 0, g: 255, b: 100 };
     this.colorB = { r: 0, g: 30, b: 85 };
+
+    // Up to 8 stacked overlay layers (bottom-to-top compositing)
+    this.layers = LIVE_FX_PRESETS.cyberpunk();
 
     this.worker = null;
     this.fallbackTimer = null;
@@ -77,12 +190,28 @@ export class LiveFxEngine {
     this.lastStepMs = 0;
     this.simTime = 0;
 
-    // Precompute normalized coordinates for all 82 NT75 keys
-    this.keys = NT75_LAYOUT.map((k) => {
+    this.keys = [];
+    this._lastSentRgb = new Uint8Array(0);
+    this._hasLastSent = false;
+    this.setLayout(NT75_LAYOUT);
+
+    // Stateful effect buffers
+    this._matrixDrops = [];
+    this._meteors = [];
+    this._keyPulses = [];
+    this._keyByUi = new Map();
+    this._fireNoise = new Float32Array(16 * 6);
+    this._resetEffectState();
+  }
+
+  setLayout(layoutArray) {
+    const src = Array.isArray(layoutArray) && layoutArray.length > 0 ? layoutArray : NT75_LAYOUT;
+    this._keyByUi = new Map();
+    this.keys = src.map((k) => {
       const cx = k.x + k.w * 0.5;
       const nx = clamp01(cx / 16.25);
       const ny = clamp01(k.row / 5);
-      return {
+      const item = {
         uiIndex: k.uiIndex,
         row: k.row,
         cx,
@@ -90,15 +219,18 @@ export class LiveFxEngine {
         ny,
         col: Math.min(15, Math.max(0, Math.floor(cx))),
       };
+      this._keyByUi.set(k.uiIndex, item);
+      return item;
     });
-
-    // Stateful effect buffers
-    this._matrixDrops = [];
-    this._meteors = [];
-    this._fireNoise = new Float32Array(16 * 6);
     this._lastSentRgb = new Uint8Array(this.keys.length * 3);
     this._hasLastSent = false;
-    this._resetEffectState();
+  }
+
+  triggerKeyPulse(uiIndex) {
+    const k = this._keyByUi && this._keyByUi.get(uiIndex);
+    if (!k) return;
+    this._keyPulses.push({ uiIndex: k.uiIndex, cx: k.cx, row: k.row, t0: this._t });
+    if (this._keyPulses.length > 24) this._keyPulses.shift();
   }
 
   _hasFrameChanged(colors) {
@@ -122,14 +254,12 @@ export class LiveFxEngine {
   }
 
   _resetEffectState() {
-    // 16 columns of Matrix raindrops
     this._matrixDrops = Array.from({ length: 16 }, (_, i) => ({
       y: -Math.random() * 8 - (i % 3) * 0.7,
       speed: 2.2 + Math.random() * 2.6,
       len: 2.4 + Math.random() * 2.4,
     }));
 
-    // 4 Meteor streaks across rows
     this._meteors = Array.from({ length: 4 }, (_, i) => ({
       x: -Math.random() * 14 - i * 4,
       row: i % 6,
@@ -224,7 +354,14 @@ export class LiveFxEngine {
     const dt = rawDt * this.speed;
     this.simTime += dt;
 
-    if (this.effect === "matrix") {
+    const needMatrix =
+      (this.mode === "single" && this.effect === "matrix") ||
+      (this.mode === "layers" && this.layers.some((l) => l.enabled && l.effect === "matrix"));
+    const needMeteor =
+      (this.mode === "single" && this.effect === "meteor") ||
+      (this.mode === "layers" && this.layers.some((l) => l.enabled && l.effect === "meteor"));
+
+    if (needMatrix) {
       for (const d of this._matrixDrops) {
         d.y += d.speed * dt;
         if (d.y - d.len > 6.2) {
@@ -233,7 +370,8 @@ export class LiveFxEngine {
           d.len = 2.4 + Math.random() * 2.4;
         }
       }
-    } else if (this.effect === "meteor") {
+    }
+    if (needMeteor) {
       for (const m of this._meteors) {
         m.x += m.speed * dt;
         if (m.x - m.len > 17.5) {
@@ -247,167 +385,284 @@ export class LiveFxEngine {
     }
   }
 
-  computeFrame() {
-    const out = {};
-    const t = this.simTime;
-    const br = this.brightness;
-    const custom = this.useCustomColors;
-    const cA = this.colorA;
-    const cB = this.colorB;
+  /**
+   * Evaluate one procedural effect at key `k` -> { r, g, b, a }.
+   * When `isOverlay === true`, sparse effects (matrix, meteor, sparkle, heartbeat)
+   * return alpha=0 on unlit background pixels so lower layers shine through!
+   */
+  _evalEffectAtKey(k, effect, t, custom, cA, cB, isOverlay = false) {
+    if (effect === "basic_rain") {
+      const base = custom ? cA : { r: 255, g: 255, b: 255 };
+      const drop = this._matrixDrops[k.col];
+      const dist = drop.y - k.row;
+      if (dist >= 0 && dist <= Math.min(2.6, drop.len)) {
+        const fade = clamp01(1 - dist / Math.min(2.6, drop.len));
+        const a = fade * fade;
+        return { r: clamp255(base.r * a), g: clamp255(base.g * a), b: clamp255(base.b * a), a };
+      }
+      return { r: 0, g: 0, b: 0, a: 0 };
+    }
 
-    if (this.effect === "matrix") {
+    if (effect === "basic_stars") {
+      const base = custom ? cA : { r: 255, g: 255, b: 255 };
+      const seed = Math.sin(k.uiIndex * 12.9898 + 78.233) * 43758.5453;
+      const phase = (seed - Math.floor(seed)) * 6.28318;
+      const s = Math.pow(Math.max(0, Math.sin(t * 2.9 + phase)), 5);
+      return { r: clamp255(base.r * s), g: clamp255(base.g * s), b: clamp255(base.b * s), a: s };
+    }
+
+    if (effect === "basic_snake") {
+      const base = custom ? cA : { r: 255, g: 255, b: 255 };
+      const rowEven = k.row % 2 === 0;
+      const snakePos = (k.row * 16.5 + (rowEven ? k.cx : 16.25 - k.cx)) / 99;
+      const head = (t * 0.28) % 1;
+      const distSnake = (head - snakePos + 1) % 1;
+      const tail = distSnake < 0.22 ? 1 - distSnake / 0.22 : 0;
+      return { r: clamp255(base.r * tail), g: clamp255(base.g * tail), b: clamp255(base.b * tail), a: tail };
+    }
+
+    if (effect === "basic_scan") {
+      const base = custom ? cA : { r: 255, g: 255, b: 255 };
+      const scanX = ((Math.sin(t * 1.6) + 1) / 2) * 16.25;
+      const bar = Math.max(0, 1 - Math.abs(k.cx - scanX) / 2.0);
+      const a = bar * bar;
+      return { r: clamp255(base.r * a), g: clamp255(base.g * a), b: clamp255(base.b * a), a };
+    }
+
+    if (effect === "basic_sine") {
+      const base = custom ? cA : { r: 255, g: 255, b: 255 };
+      const waveY = 2.5 + 2.1 * Math.sin(k.cx * 0.55 - t * 3.2);
+      const band = Math.max(0, 1 - Math.abs(k.row - waveY) / 1.35);
+      const a = band * band;
+      return { r: clamp255(base.r * a), g: clamp255(base.g * a), b: clamp255(base.b * a), a };
+    }
+
+    if (effect === "basic_reaction" || effect === "basic_ripples" || effect === "basic_rowflash") {
+      const base = custom ? cA : { r: 255, g: 255, b: 255 };
+      let best = 0;
+      const nowT = this._t;
+      for (let i = this._keyPulses.length - 1; i >= 0; i--) {
+        const p = this._keyPulses[i];
+        const age = nowT - p.t0;
+        if (age < 0 || age > 1.6) continue;
+        if (effect === "basic_reaction") {
+          if (k.uiIndex === p.uiIndex && age < 0.85) {
+            best = Math.max(best, 1 - age / 0.85);
+          }
+        } else if (effect === "basic_ripples") {
+          const dist = Math.hypot(k.cx - p.cx, (k.row - p.row) * 1.25);
+          const radius = age * 14.0;
+          const ring = Math.max(0, 1 - Math.abs(dist - radius) / 1.45) * Math.max(0, 1 - age / 1.25);
+          if (ring > best) best = ring;
+        } else if (effect === "basic_rowflash") {
+          if (k.row === p.row) {
+            const dx = Math.abs(k.cx - p.cx);
+            const front = age * 22.0;
+            const beam = Math.max(0, 1 - Math.abs(dx - front) / 2.0) * Math.max(0, 1 - age / 0.95);
+            if (beam > best) best = beam;
+          }
+        }
+      }
+      return { r: clamp255(base.r * best), g: clamp255(base.g * best), b: clamp255(base.b * best), a: best };
+    }
+
+    if (effect === "matrix") {
       const headColor = custom
         ? lerpRgb(cA, { r: 255, g: 255, b: 255 }, 0.65)
         : { r: 205, g: 255, b: 215 };
       const bodyColor = custom ? cA : { r: 0, g: 235, b: 65 };
-      const bgColor = custom ? cB : { r: 0, g: 14, b: 6 };
+      const bgColor = isOverlay ? { r: 0, g: 0, b: 0 } : (custom ? cB : { r: 0, g: 14, b: 6 });
 
-      for (const k of this.keys) {
-        const drop = this._matrixDrops[k.col];
-        const dist = drop.y - k.row;
-        let col = bgColor;
-        if (dist >= 0 && dist <= drop.len) {
-          if (dist < 0.75) {
-            col = lerpRgb(headColor, bodyColor, dist / 0.75);
-          } else {
-            const fade = clamp01(1 - (dist - 0.75) / Math.max(0.5, drop.len - 0.75));
-            col = lerpRgb(bgColor, bodyColor, fade * fade);
-          }
+      const drop = this._matrixDrops[k.col];
+      const dist = drop.y - k.row;
+      if (dist >= 0 && dist <= drop.len) {
+        if (dist < 0.75) {
+          const c = lerpRgb(headColor, bodyColor, dist / 0.75);
+          return { r: c.r, g: c.g, b: c.b, a: 1 };
         }
-        out[k.uiIndex] = {
-          r: clamp255(col.r * br),
-          g: clamp255(col.g * br),
-          b: clamp255(col.b * br),
-        };
+        const fade = clamp01(1 - (dist - 0.75) / Math.max(0.5, drop.len - 0.75));
+        const f2 = fade * fade;
+        const c = lerpRgb(bgColor, bodyColor, f2);
+        return { r: c.r, g: c.g, b: c.b, a: isOverlay ? f2 : 1 };
       }
-      return out;
+      return { r: bgColor.r, g: bgColor.g, b: bgColor.b, a: isOverlay ? 0 : 1 };
     }
 
-    if (this.effect === "fire") {
+    if (effect === "fire") {
       const cDark = custom ? cB : { r: 28, g: 2, b: 0 };
       const cMid = custom ? cA : { r: 255, g: 58, b: 0 };
       const cHot = custom
         ? lerpRgb(cA, { r: 255, g: 245, b: 190 }, 0.7)
         : { r: 255, g: 220, b: 55 };
-
-      for (const k of this.keys) {
-        // Bottom row (ny = 1) is hottest, top row (ny = 0) cools down
-        const baseHeat = 0.25 + k.ny * 0.75;
-        const flicker =
-          Math.sin(k.cx * 1.15 + t * 5.2) * 0.16 +
-          Math.cos(k.cx * 2.1 - t * 7.4 + k.row * 1.3) * 0.14 +
-          Math.sin((k.cx + k.row) * 1.7 - t * 9.1) * 0.1;
-        const heat = clamp01(baseHeat + flicker - (1 - k.ny) * 0.22);
-        const col =
-          heat < 0.55
-            ? lerpRgb(cDark, cMid, heat / 0.55)
-            : lerpRgb(cMid, cHot, (heat - 0.55) / 0.45);
-        out[k.uiIndex] = {
-          r: clamp255(col.r * br),
-          g: clamp255(col.g * br),
-          b: clamp255(col.b * br),
-        };
-      }
-      return out;
+      const baseHeat = 0.25 + k.ny * 0.75;
+      const flicker =
+        Math.sin(k.cx * 1.15 + t * 5.2) * 0.16 +
+        Math.cos(k.cx * 2.1 - t * 7.4 + k.row * 1.3) * 0.14 +
+        Math.sin((k.cx + k.row) * 1.7 - t * 9.1) * 0.1;
+      const heat = clamp01(baseHeat + flicker - (1 - k.ny) * 0.22);
+      const col =
+        heat < 0.55
+          ? lerpRgb(cDark, cMid, heat / 0.55)
+          : lerpRgb(cMid, cHot, (heat - 0.55) / 0.45);
+      return { r: col.r, g: col.g, b: col.b, a: 1 };
     }
 
-    if (this.effect === "aurora") {
-      for (const k of this.keys) {
-        const wave1 = Math.sin(k.nx * 5.0 + t * 1.35 + Math.sin(k.ny * 2.6 - t * 0.7));
-        const wave2 = Math.cos(k.nx * 3.2 - t * 0.95 + k.ny * 3.1);
-        const mix = clamp01((wave1 + wave2) * 0.25 + 0.5);
-        let col;
-        if (custom) {
-          col = lerpRgb(cB, cA, mix);
-        } else {
-          // Teal -> Emerald -> Violet aurora band
-          const hue = 135 + mix * 145 + Math.sin(t * 0.45 + k.nx * 2) * 18;
-          const lum = 0.18 + Math.pow(mix, 1.3) * 0.4;
-          col = hslToRgb(hue, 0.95, lum);
-        }
-        out[k.uiIndex] = {
-          r: clamp255(col.r * br),
-          g: clamp255(col.g * br),
-          b: clamp255(col.b * br),
-        };
+    if (effect === "aurora") {
+      const wave1 = Math.sin(k.nx * 5.0 + t * 1.35 + Math.sin(k.ny * 2.6 - t * 0.7));
+      const wave2 = Math.cos(k.nx * 3.2 - t * 0.95 + k.ny * 3.1);
+      const mix = clamp01((wave1 + wave2) * 0.25 + 0.5);
+      let col;
+      if (custom) {
+        col = lerpRgb(cB, cA, mix);
+      } else {
+        const hue = 135 + mix * 145 + Math.sin(t * 0.45 + k.nx * 2) * 18;
+        const lum = 0.18 + Math.pow(mix, 1.3) * 0.4;
+        col = hslToRgb(hue, 0.95, lum);
       }
-      return out;
+      return { r: col.r, g: col.g, b: col.b, a: 1 };
     }
 
-    if (this.effect === "plasma") {
-      for (const k of this.keys) {
-        const v1 = Math.sin(k.nx * 6.5 + t * 2.1);
-        const v2 = Math.sin(k.ny * 5.0 - t * 1.7);
-        const v3 = Math.sin((k.nx + k.ny) * 4.5 + t * 1.4);
-        const cx = k.nx - 0.5;
-        const cy = k.ny - 0.5;
-        const v4 = Math.sin(Math.hypot(cx, cy) * 9.0 - t * 2.6);
-        const v = (v1 + v2 + v3 + v4) * 0.25; // -1..1
-        let col;
-        if (custom) {
-          col = lerpRgb(cB, cA, clamp01(v * 0.5 + 0.5));
-        } else {
-          const hue = (v * 180 + t * 55 + 360) % 360;
-          col = hslToRgb(hue, 1.0, 0.5);
-        }
-        out[k.uiIndex] = {
-          r: clamp255(col.r * br),
-          g: clamp255(col.g * br),
-          b: clamp255(col.b * br),
-        };
-      }
-      return out;
+    if (effect === "plasma") {
+      const v1 = Math.sin(k.nx * 6.5 + t * 2.1);
+      const v2 = Math.sin(k.ny * 5.0 - t * 1.7);
+      const v3 = Math.sin((k.nx + k.ny) * 4.5 + t * 1.4);
+      const cx = k.nx - 0.5;
+      const cy = k.ny - 0.5;
+      const v4 = Math.sin(Math.hypot(cx, cy) * 9.0 - t * 2.6);
+      const v = (v1 + v2 + v3 + v4) * 0.25;
+      const col = custom
+        ? lerpRgb(cB, cA, clamp01(v * 0.5 + 0.5))
+        : hslToRgb((v * 180 + t * 55 + 360) % 360, 1.0, 0.5);
+      return { r: col.r, g: col.g, b: col.b, a: 1 };
     }
 
-    if (this.effect === "meteor") {
-      const bg = custom ? cB : { r: 6, g: 10, b: 28 };
-      for (const k of this.keys) {
-        let best = 0;
-        let bestColor = bg;
-        for (const m of this._meteors) {
-          if (Math.abs(k.row - m.row) > 0.5) continue;
-          const dist = m.x - k.cx;
-          if (dist >= -0.4 && dist <= m.len) {
-            const intensity = dist < 0.4 ? 1.0 : clamp01(1 - (dist - 0.4) / Math.max(0.5, m.len - 0.4));
-            if (intensity > best) {
-              best = intensity;
-              const base = custom ? cA : hslToRgb(m.hue, 0.95, 0.55);
-              const head = lerpRgb(base, { r: 255, g: 255, b: 255 }, 0.7);
-              bestColor = intensity > 0.78 ? lerpRgb(base, head, (intensity - 0.78) / 0.22) : lerpRgb(bg, base, intensity * intensity);
-            }
+    if (effect === "meteor") {
+      const bg = isOverlay ? { r: 0, g: 0, b: 0 } : (custom ? cB : { r: 6, g: 10, b: 28 });
+      let best = 0;
+      let bestColor = bg;
+      for (const m of this._meteors) {
+        if (Math.abs(k.row - m.row) > 0.5) continue;
+        const dist = m.x - k.cx;
+        if (dist >= -0.4 && dist <= m.len) {
+          const intensity = dist < 0.4 ? 1.0 : clamp01(1 - (dist - 0.4) / Math.max(0.5, m.len - 0.4));
+          if (intensity > best) {
+            best = intensity;
+            const base = custom ? cA : hslToRgb(m.hue, 0.95, 0.55);
+            const head = lerpRgb(base, { r: 255, g: 255, b: 255 }, 0.7);
+            bestColor =
+              intensity > 0.78
+                ? lerpRgb(base, head, (intensity - 0.78) / 0.22)
+                : lerpRgb(bg, base, intensity * intensity);
           }
         }
-        out[k.uiIndex] = {
-          r: clamp255(bestColor.r * br),
-          g: clamp255(bestColor.g * br),
-          b: clamp255(bestColor.b * br),
-        };
       }
-      return out;
+      return { r: bestColor.r, g: bestColor.g, b: bestColor.b, a: isOverlay ? best : 1 };
     }
 
-    // Default / "heartbeat": 2D centered heart with realistic lub-dub double pulse
+    if (effect === "wave") {
+      const hue = (k.nx * 360 - t * 140 + 360) % 360;
+      const col = custom
+        ? lerpRgb(cB, cA, 0.5 + 0.5 * Math.sin(k.nx * Math.PI * 2 - t * 2.5))
+        : hslToRgb(hue, 0.96, 0.52);
+      return { r: col.r, g: col.g, b: col.b, a: 1 };
+    }
+
+    if (effect === "breath") {
+      const pulse = 0.12 + 0.88 * (0.5 + 0.5 * Math.sin(t * 2.2));
+      const base = custom ? cA : hslToRgb((t * 35) % 360, 0.95, 0.54);
+      return {
+        r: clamp255(base.r * pulse),
+        g: clamp255(base.g * pulse),
+        b: clamp255(base.b * pulse),
+        a: isOverlay ? pulse : 1,
+      };
+    }
+
+    if (effect === "sparkle") {
+      const seed = Math.sin(k.uiIndex * 12.9898 + 78.233) * 43758.5453;
+      const phase = (seed - Math.floor(seed)) * 6.28318;
+      const s = Math.pow(Math.max(0, Math.sin(t * 3.1 + phase)), 6);
+      const base = custom ? cA : hslToRgb((k.uiIndex * 43 + t * 50) % 360, 0.95, 0.62);
+      return {
+        r: clamp255(base.r * s),
+        g: clamp255(base.g * s),
+        b: clamp255(base.b * s),
+        a: isOverlay ? s : 1,
+      };
+    }
+
+    if (effect === "solid") {
+      const col = custom ? cA : { r: 0, g: 229, b: 255 };
+      return { r: col.r, g: col.g, b: col.b, a: 1 };
+    }
+
+    // "heartbeat": 2D centered heart with realistic lub-dub double pulse
     const cycle = (t * 0.95) % 1.0;
     const beat1 = Math.exp(-Math.pow((cycle - 0.14) / 0.065, 2));
     const beat2 = 0.72 * Math.exp(-Math.pow((cycle - 0.31) / 0.075, 2));
     const pulse = clamp01(0.28 + Math.max(beat1, beat2) * 0.72);
-
     const heartCol = custom ? cA : { r: 255, g: 0, b: 24 };
     const bgCol = custom ? cB : { r: 0, g: 40, b: 110 };
 
+    if (HEART_UI_SET.has(k.uiIndex)) {
+      return {
+        r: clamp255(heartCol.r * pulse),
+        g: clamp255(heartCol.g * pulse),
+        b: clamp255(heartCol.b * pulse),
+        a: 1,
+      };
+    }
+    if (isOverlay) return { r: 0, g: 0, b: 0, a: 0 };
+    return {
+      r: clamp255(bgCol.r * (0.65 + 0.15 * pulse)),
+      g: clamp255(bgCol.g * (0.65 + 0.15 * pulse)),
+      b: clamp255(bgCol.b * (0.65 + 0.15 * pulse)),
+      a: 1,
+    };
+  }
+
+  computeFrame() {
+    const out = {};
+    const t = this.simTime;
+    const br = this.brightness;
+
+    if (this.mode !== "layers") {
+      for (const k of this.keys) {
+        const px = this._evalEffectAtKey(k, this.effect, t, this.useCustomColors, this.colorA, this.colorB, false);
+        out[k.uiIndex] = {
+          r: clamp255(px.r * br),
+          g: clamp255(px.g * br),
+          b: clamp255(px.b * br),
+        };
+      }
+      return out;
+    }
+
+    // Multi-Layer Overlay Compositor (up to 8 layers, bottom-to-top)
+    const activeLayers = (this.layers || []).slice(0, LIVE_FX_MAX_LAYERS).filter((l) => l && l.enabled);
     for (const k of this.keys) {
-      const col = HEART_UI_SET.has(k.uiIndex)
-        ? {
-            r: clamp255(heartCol.r * pulse * br),
-            g: clamp255(heartCol.g * pulse * br),
-            b: clamp255(heartCol.b * pulse * br),
-          }
-        : {
-            r: clamp255(bgCol.r * (0.65 + 0.15 * pulse) * br),
-            g: clamp255(bgCol.g * (0.65 + 0.15 * pulse) * br),
-            b: clamp255(bgCol.b * (0.65 + 0.15 * pulse) * br),
-          };
-      out[k.uiIndex] = col;
+      let r = 0, g = 0, b = 0;
+      for (let li = 0; li < activeLayers.length; li++) {
+        const layer = activeLayers[li];
+        if (!isKeyInLayerZone(k.uiIndex, layer)) continue;
+        const isOverlay = li > 0 || layer.blend !== "normal";
+        const lt = t * (layer.speed ?? 1.0);
+        const px = this._evalEffectAtKey(k, layer.effect, lt, layer.useCustomColors, layer.colorA, layer.colorB, isOverlay);
+        const effAlpha = clamp01((layer.opacity ?? 1.0) * (px.a ?? 1.0));
+        if (effAlpha <= 0.001) continue;
+
+        const brR = blendChannel(r, px.r, layer.blend);
+        const brG = blendChannel(g, px.g, layer.blend);
+        const brB = blendChannel(b, px.b, layer.blend);
+        r = r + (brR - r) * effAlpha;
+        g = g + (brG - g) * effAlpha;
+        b = b + (brB - b) * effAlpha;
+      }
+      out[k.uiIndex] = {
+        r: clamp255(r * br),
+        g: clamp255(g * br),
+        b: clamp255(b * br),
+      };
     }
     return out;
   }

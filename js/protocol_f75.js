@@ -33,6 +33,7 @@ export const F75_CMD = {
   GET_MACRO: 0x85,
   SET_GAME_RGB: 0x06,
   GET_GAME_RGB: 0x86,
+  SEND_LIVE_RGB: 0x08, // Real-time RAM RGB streaming (OemDrv.exe @ 0x48d6f0, zero Flash wear!)
   SET_LED_TAB: 0x0a,
   GET_LED_TAB: 0x8a,
   SET_SCREEN_PARAM: 0x0b,
@@ -511,10 +512,13 @@ export class F75Device {
           const hexParams = Array.from(buf.slice(0x38, 0x50)).map((b) => b.toString(16).padStart(2, "0").toUpperCase()).join(" ");
           this.log("RX", `F75 GetLED (128B, magic OK): hwMode=${buf[0x0a]} | 0..15=${hexHead} | 38..4F=${hexParams}`);
           const hwMode = buf[0x0a] || 1;
+          const pairOff = hwMode >= 1 && hwMode <= 18 ? 0x3a + (hwMode - 1) * 2 : -1;
+          const direction = pairOff >= 0 && (buf[pairOff] & 0x80) ? 1 : 0;
           return {
             ledModeHw: buf[0x09] === 1 ? 20 : (F75_HW_TO_UI_MODE[hwMode] || 1),
             isCustom: buf[0x09] === 1,
             customGroup: buf[0x0b] & 0x03,
+            direction,
           };
         }
         await sleep(80);
@@ -567,10 +571,12 @@ export class F75Device {
       const colorNibble = cfg.multiColor ? 0x07 : 0x00;
 
       // Always patch the active effect's param pair (including when brStep===0 -> lightVal=1 so LED turns off cleanly!)
+      // Verified from F75 hardware dump (Fn + Left Arrow): bit 7 (0x80) of pair[0] controls LED direction!
+      const dirBit = cfg.direction ? 0x80 : 0x00;
       if (activeHwMode >= 1 && activeHwMode <= 18) {
         const pairOff = 0x3a + (activeHwMode - 1) * 2;
         if (pairOff + 1 < 126) {
-          buf[pairOff] = lightVal;
+          buf[pairOff] = (lightVal & 0x7f) | dirBit;
           buf[pairOff + 1] = ((speedVal & 0x0f) << 4) | (colorNibble & 0x0f);
         }
       }
@@ -602,6 +608,80 @@ export class F75Device {
       this.log("TX", `F75 SetLED: ui=${uiMode}->hw=${hwMode}, light=${lightVal}, speed=${speedVal}, multi=${cfg.multiColor ? 1 : 0}`);
       return true;
     });
+  }
+
+  /**
+   * Enter F75 Live RAM RGB mode: snapshot current LED config without switching to hwMode=18
+   * (avoids flashing factory default white Esc/WASD/Arrows before CMD 0x08 takes over).
+   */
+  async enterLiveRgb() {
+    if (this.demoMode || !this.device || !this.connected) return true;
+    if (this.rawLedConfig && this.rawLedConfig[126] === 0x5a && this.rawLedConfig[127] === 0xa5) {
+      this._preLiveLedConfig = new Uint8Array(this.rawLedConfig);
+    }
+    return true;
+  }
+
+  /**
+   * Real-time Live RGB streaming to F75 RAM via CMD 0x08 (OemDrv.exe @ 0x48d6f0 + packer @ 0x48272c).
+   * Unlike CMD 0x06 (Planar), CMD 0x08 uses INTERLEAVED RGB (3 bytes/key: [hwSlot*3 + 0/1/2] = R,G,B)!
+   * Zero Flash wear — writes directly to LED RAM in a single 520B Feature Report.
+   */
+  async sendLiveRgbFrame(perKeyColors) {
+    if (this.demoMode || !this.device || !this.connected) return false;
+    if (this._liveFrameBusy) return false;
+    this._liveFrameBusy = true;
+    try {
+      const MAX_SLOTS = 126; // 126 * 3 = 378 bytes (fits in single 512B chunk)
+      const totalBytes = MAX_SLOTS * 3;
+      const report = new Uint8Array(F75_PAYLOAD_SIZE);
+      report[0] = F75_CMD.SEND_LIVE_RGB; // 0x08
+      report[1] = 0x00;
+      report[2] = 0x00;
+      report[3] = 0x01; // totalPkts = 1
+      report[4] = 0x00; // pktIdx = 0
+      report[5] = totalBytes & 0xff;        // 378 = 0x017A -> lo=0x7A
+      report[6] = (totalBytes >> 8) & 0xff; // hi=0x01
+      for (const k of F75_LAYOUT) {
+        const c = perKeyColors[k.uiIndex];
+        if (!c || k.hwSlot >= MAX_SLOTS) continue;
+        const off = 7 + k.hwSlot * 3;
+        report[off] = c.r & 0xff;
+        report[off + 1] = c.g & 0xff;
+        report[off + 2] = c.b & 0xff;
+      }
+      await this.device.sendFeatureReport(F75_REPORT_ID, report);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      this._liveFrameBusy = false;
+    }
+  }
+
+  /**
+   * Exit F75 Live RAM RGB mode by restoring saved onboard LED effect (OemDrv.exe @ 0x48d780).
+   */
+  async exitLiveRgb(prevCfg) {
+    if (this.demoMode || !this.device || !this.connected) return true;
+    // Wait briefly if an in-flight CMD 0x08 packet is finishing so CMD 0x04 isn't collided/dropped
+    for (let i = 0; i < 10 && this._liveFrameBusy; i++) {
+      await sleep(10);
+    }
+    try {
+      if (this._preLiveLedConfig && this._preLiveLedConfig[126] === 0x5a && this._preLiveLedConfig[127] === 0xa5) {
+        const restore = new Uint8Array(this._preLiveLedConfig);
+        this._preLiveLedConfig = null;
+        await this._enqueue(async () => {
+          await this.accessData(F75_CMD.SET_LED, 0, restore, false, 5);
+          this.rawLedConfig = restore;
+          this.log("TX", `F75 ExitLiveRGB (restored hwMode=${restore[0x0a]}, buf[9]=${restore[0x09]})`);
+        });
+      } else {
+        await this.writeLedConfig(prevCfg || { ledModeHw: 1, brightness: 4, speed: 2, multiColor: 1 });
+      }
+    } catch (_) {}
+    return true;
   }
 
   /**

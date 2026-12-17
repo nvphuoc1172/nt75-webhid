@@ -36,8 +36,18 @@ import {
   F75_MAX_GIF_FRAMES,
   encodeRgbaToRgb565BE,
 } from "./protocol_f75.js";
-import { MusicLedEngine, MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
-import { LiveFxEngine, LIVE_FX_EFFECTS } from "./live_fx.js";
+import { MusicLedEngine, MUSIC_STYLES, F75_MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
+import {
+  LiveFxEngine,
+  LIVE_FX_EFFECTS,
+  LIVE_FX_MAX_LAYERS,
+  LIVE_FX_LAYER_CATEGORIES,
+  LIVE_FX_LAYER_EFFECTS,
+  LIVE_FX_BLEND_MODES,
+  LIVE_FX_ZONES,
+  LIVE_FX_PRESETS,
+  createLiveFxLayer,
+} from "./live_fx.js";
 
 const DOM_CODE_TO_HID = {
   KeyA: 0x04, KeyB: 0x05, KeyC: 0x06, KeyD: 0x07, KeyE: 0x08, KeyF: 0x09,
@@ -117,6 +127,7 @@ const MOD_UI_KEYS = new Set([
 
 const state = {
   lang: localStorage.getItem("nt75_lang") === "en" ? "en" : "vi",
+  themePref: localStorage.getItem("nt75_theme") || "system", // "system" | "dark" | "light"
   activeTab: "keymap",
   profileIndex: 0,
   activeLayer: 0,
@@ -173,6 +184,9 @@ const state = {
 const $ = (id) => document.getElementById(id);
 const musicEngine = new MusicLedEngine();
 const liveFxEngine = new LiveFxEngine();
+let selectedLiveFxLayerIdx = 0;
+let selectedLiveFxLayerCat = "basic";
+let liveFxPickingKeys = false;
 const keycapVisuals = new Map();
 let musicHwReady = false;
 let liveFxHwReady = false;
@@ -385,9 +399,40 @@ function updateConnectionUI() {
 }
 
 /* ==================== SCULPTED VIA KEYBOARD VISUAL ==================== */
+const themeMediaQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+
+function applyTheme(pref = state.themePref) {
+  const valid = ["system", "dark", "light"];
+  const chosen = valid.includes(pref) ? pref : "system";
+  state.themePref = chosen;
+  try {
+    localStorage.setItem("nt75_theme", chosen);
+  } catch (_) {}
+  const resolved =
+    chosen === "system"
+      ? (themeMediaQuery && themeMediaQuery.matches ? "light" : "dark")
+      : chosen;
+  document.documentElement.dataset.theme = resolved;
+  const toggle = $("themeToggle");
+  if (toggle) {
+    toggle.querySelectorAll("button[data-theme-pref]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.themePref === chosen);
+    });
+  }
+}
+
+if (themeMediaQuery) {
+  const onSysThemeChange = () => {
+    if (state.themePref === "system") applyTheme("system");
+  };
+  if (themeMediaQuery.addEventListener) themeMediaQuery.addEventListener("change", onSysThemeChange);
+  else if (themeMediaQuery.addListener) themeMediaQuery.addListener(onSysThemeChange);
+}
+
 function applyCaseColor(colorId) {
-  const valid = ["milky", "black", "white", "transparent", "pink", "yellow"];
-  const chosen = valid.includes(colorId) ? colorId : "milky";
+  const valid = state.deviceModel === "f75" ? ["white", "black"] : ["milky", "black", "white", "transparent", "pink", "yellow"];
+  const fallback = state.deviceModel === "f75" ? "white" : "milky";
+  const chosen = valid.includes(colorId) ? colorId : fallback;
   state.caseColor = chosen;
   try {
     localStorage.setItem("nt75_case_color", chosen);
@@ -404,7 +449,9 @@ function applyCaseColor(colorId) {
   const pills = $("caseColorPills");
   if (pills) {
     pills.querySelectorAll(".case-dot").forEach((b) => {
-      b.classList.toggle("active", b.dataset.case === chosen);
+      const allowed = valid.includes(b.dataset.case);
+      b.style.display = allowed ? "" : "none";
+      b.classList.toggle("active", allowed && b.dataset.case === chosen);
     });
   }
   if (!isLiveRgbActive() && keycapVisuals.size > 0) {
@@ -727,7 +774,27 @@ function renderKeyboard() {
       if (state.config.ledModeHw === 7 || state.config.ledModeHw === 8 || state.config.ledModeHw === 9) {
         triggerRgbReactivePulse(k.uiIndex);
       }
+      if (liveFxEngine.running && !liveFxPickingKeys) {
+        liveFxEngine.triggerKeyPulse(k.uiIndex);
+      }
       if (state.activeTab === "tester") return;
+      if (
+        state.activeTab === "backlight" &&
+        liveFxEngine.mode === "layers" &&
+        liveFxPickingKeys
+      ) {
+        const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+        if (layer && layer.zone === "custom") {
+          const cur = Array.isArray(layer.customKeys) ? layer.customKeys : [];
+          const pos = cur.indexOf(k.uiIndex);
+          if (pos >= 0) cur.splice(pos, 1);
+          else cur.push(k.uiIndex);
+          layer.customKeys = cur;
+          renderLiveFxLayerEditor();
+          renderLiveFxMaskHighlights();
+          return;
+        }
+      }
       if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         paintPerKeySlot(k.uiIndex, false);
       } else {
@@ -1107,14 +1174,15 @@ function renderRgbPreviewFrame(nowMs) {
             }
             break;
           }
-          case 12: { // Retro_snake (Chạy ziczac từ trên xuống dưới, đổi màu ngẫu nhiên)
+          case 12: { // Retro_snake (Con rắn ziczac nhiều màu sắc ngẫu nhiên trên từng phím)
             const rowEven = vis.row % 2 === 0;
             const snakePos = (vis.row * 16.5 + (rowEven ? vis.x : 16.25 - vis.x)) / 99;
             const head = (t * 0.28) % 1;
             const distSnake = (head - snakePos + 1) % 1;
-            const tail = distSnake < 0.22 ? 1 - distSnake / 0.22 : 0;
-            hue = seededHue(Math.floor(t * 0.28) * 31 + Math.floor(snakePos * 12));
-            intensity = 0.06 + 0.94 * tail;
+            const tail = distSnake < 0.24 ? 1 - distSnake / 0.24 : 0;
+            const lap = Math.floor(t * 0.28);
+            hue = seededHue(uiIdx * 73 + lap * 29 + 11);
+            intensity = 0.05 + 0.95 * tail;
             break;
           }
           case 13: { // Sine_wave (Nền tĩnh màu ngẫu nhiên + sóng sin sáng quét sang 2 bên)
@@ -1123,11 +1191,10 @@ function renderRgbPreviewFrame(nowMs) {
             intensity = 0.35 + 0.65 * wave;
             break;
           }
-          case 14: { // Rainbow_wheel (Vòng màu RGB xoay theo 2 nửa trái/phải của phím)
-            const halfCx = vis.x < 8.1 ? 4.0 : 12.2;
-            const angDeg = (Math.atan2(dy, vis.x - halfCx) * 180) / Math.PI;
-            hue = ((angDeg - t * 170) % 360 + 360) % 360;
-            intensity = 0.92;
+          case 14: { // Rainbow_wheel (Bánh xe màu RGB xoay tròn quanh tâm toàn bàn phím)
+            const angDeg = (Math.atan2((vis.row - 2.5) * 1.35, vis.x - 7.6) * 180) / Math.PI;
+            hue = ((angDeg + 180 - t * 140) % 360 + 360) % 360;
+            intensity = 0.94;
             break;
           }
           case 15: { // Raindrops (Cột rơi màu ngẫu nhiên)
@@ -2201,14 +2268,36 @@ function textToMacroEvents(text, delay) {
   return events;
 }
 
+const F75_LIGHT_MODE_LABELS = {
+  1: { vi: "Dòng chảy Neon (Neon Stream)", en: "Neon Stream" },
+  2: { vi: "Thác nước sắc màu (Waterfall)", en: "Waterfall" },
+  3: { vi: "Cối xay gió RGB (Rotating Windmill)", en: "Rotating Windmill" },
+  4: { vi: "Cầu vồng (Rainbow)", en: "Rainbow" },
+  5: { vi: "Hơi thở (Breath)", en: "Breath (Respire)" },
+  6: { vi: "Sáng tĩnh (Static)", en: "Static (Fixed on)" },
+  7: { vi: "Phản hồi phím (Reaction)", en: "Reaction" },
+  8: { vi: "Gợn nước (Ripples Shining)", en: "Ripples Shining" },
+  9: { vi: "Tia sáng theo hàng (Row Flash)", en: "Row Flash" },
+  10: { vi: "Sao lấp lánh (Stars Twinkle)", en: "Stars Twinkle" },
+  11: { vi: "Chạm đổi màu (Fade Shift)", en: "Fade Shift" },
+  12: { vi: "Rắn săn mồi (Retro Snake)", en: "Retro Snake" },
+  13: { vi: "Sóng hình Sin (Sine Wave)", en: "Sine Wave" },
+  14: { vi: "Bánh xe cầu vồng (Rainbow Wheel)", en: "Rainbow Wheel" },
+  15: { vi: "Mưa rơi (Rain Drops)", en: "Rain Drops" },
+  16: { vi: "Quét sáng (Retinue Scanning)", en: "Retinue Scanning" },
+  18: { vi: "Hoa nở (Blossoming)", en: "Blossoming" },
+};
+
 /* ==================== BACKLIGHT EDITOR ==================== */
 function renderLightModeSelect() {
   const sel = $("lightModeSelect");
   sel.innerHTML = "";
+  const isF75 = state.deviceModel === "f75";
   for (const m of LIGHT_MODES) {
     const opt = document.createElement("option");
     opt.value = String(m.hwValue);
-    opt.textContent = m[state.lang] || m.en;
+    const f75Label = isF75 ? F75_LIGHT_MODE_LABELS[m.hwValue] : null;
+    opt.textContent = f75Label ? (f75Label[state.lang] || f75Label.en) : (m[state.lang] || m.en);
     sel.appendChild(opt);
   }
   sel.value = String(state.config.ledModeHw);
@@ -2256,9 +2345,20 @@ function setRgbFromHex(hex) {
   state.config.blue = parseInt(clean.slice(4, 6), 16);
 }
 
+// F-englingdu F75 per-mode control overrides (keeps NT75 LIGHT_MODES 100% untouched)
+const F75_MODE_CAPS = {
+  2: { supportsColor: false, supportsSpeed: true, supportsDir: true },   // Waterfall
+  3: { supportsColor: false, supportsSpeed: true, supportsDir: true },   // Rotating Windmill
+  4: { supportsColor: false, supportsSpeed: true, supportsDir: false },  // Rainbow
+  14: { supportsColor: true, supportsSpeed: true, supportsDir: true },   // Rainbow Wheel
+  18: { supportsColor: false, supportsSpeed: true, supportsDir: false }, // Blossoming
+};
+
 function syncConfigControls() {
   const c = state.config;
-  const modeMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
+  const baseMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
+  const f75Cap = state.deviceModel === "f75" ? F75_MODE_CAPS[Number(c.ledModeHw)] : null;
+  const modeMeta = baseMeta && f75Cap ? { ...baseMeta, ...f75Cap } : baseMeta;
   const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
   const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20);
   const lockSpeed = Boolean(modeMeta && modeMeta.supportsSpeed === false);
@@ -2275,6 +2375,7 @@ function syncConfigControls() {
   $("lightSpeed").value = String(c.speed);
   $("lightSpeed").disabled = lockSpeed;
   $("speedVal").textContent = `${c.speed} / ${maxSpd}`;
+  if ($("lightDirRow")) $("lightDirRow").style.display = "";
   $("dirLR").classList.toggle("active", c.direction === 0);
   $("dirRL").classList.toggle("active", c.direction === 1);
   $("dirLR").disabled = lockDir;
@@ -2315,11 +2416,30 @@ function hexToRgbObj(hex) {
 function renderMusicControls() {
   const styleSel = $("musicStyleSelect");
   styleSel.innerHTML = "";
-  for (const s of MUSIC_STYLES) {
-    const opt = document.createElement("option");
-    opt.value = s.id;
-    opt.textContent = s[state.lang] || s.en;
-    styleSel.appendChild(opt);
+  const isF75 = state.deviceModel === "f75";
+  const groups = isF75
+    ? [
+        { label: "── F-englingdu F75 Audio Rhythm (10) ──", list: F75_MUSIC_STYLES },
+        { label: "── NT75 Pro Classic (7) ──", list: MUSIC_STYLES },
+      ]
+    : [
+        { label: "── NT75 Pro Classic (7) ──", list: MUSIC_STYLES },
+        { label: "── F75 Audio Rhythm (10) ──", list: F75_MUSIC_STYLES },
+      ];
+  for (const g of groups) {
+    const og = document.createElement("optgroup");
+    og.label = g.label;
+    for (const s of g.list) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s[state.lang] || s.en;
+      og.appendChild(opt);
+    }
+    styleSel.appendChild(og);
+  }
+  const allIds = [...MUSIC_STYLES, ...F75_MUSIC_STYLES].map((s) => s.id);
+  if (!allIds.includes(musicEngine.style)) {
+    musicEngine.style = isF75 ? F75_MUSIC_STYLES[0].id : MUSIC_STYLES[0].id;
   }
   styleSel.value = musicEngine.style;
 
@@ -2343,6 +2463,9 @@ function loadLiveFxSettings() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
+      if (saved.mode === "single" || saved.mode === "layers") {
+        liveFxEngine.mode = saved.mode;
+      }
       if (typeof saved.effect === "string" && LIVE_FX_EFFECTS.some((f) => f.id === saved.effect)) {
         liveFxEngine.effect = saved.effect;
       }
@@ -2364,12 +2487,24 @@ function loadLiveFxSettings() {
       if (Number.isFinite(saved.targetFps)) {
         liveFxEngine.setTargetFps(Number(saved.targetFps));
       }
+      if (Array.isArray(saved.layers) && saved.layers.length > 0) {
+        liveFxEngine.layers = saved.layers.slice(0, LIVE_FX_MAX_LAYERS).map((l, i) =>
+          createLiveFxLayer({
+            ...l,
+            colorA: typeof l.colorA === "string" ? hexToRgbObj(l.colorA) : l.colorA,
+            colorB: typeof l.colorB === "string" ? hexToRgbObj(l.colorB) : l.colorB,
+            name: l.name || `Layer ${i + 1}`,
+          })
+        );
+        selectedLiveFxLayerIdx = Math.min(selectedLiveFxLayerIdx, liveFxEngine.layers.length - 1);
+      }
     }
   } catch (_) {}
 }
 
 function saveLiveFxSettings() {
   const payload = {
+    mode: liveFxEngine.mode,
     effect: liveFxEngine.effect,
     speed: Number(liveFxEngine.speed.toFixed(1)),
     brightness: Number(liveFxEngine.brightness.toFixed(2)),
@@ -2377,6 +2512,19 @@ function saveLiveFxSettings() {
     colorA: rgbToHex(liveFxEngine.colorA.r, liveFxEngine.colorA.g, liveFxEngine.colorA.b),
     colorB: rgbToHex(liveFxEngine.colorB.r, liveFxEngine.colorB.g, liveFxEngine.colorB.b),
     targetFps: liveFxEngine.targetFps,
+    layers: liveFxEngine.layers.slice(0, LIVE_FX_MAX_LAYERS).map((l) => ({
+      name: l.name,
+      enabled: Boolean(l.enabled),
+      effect: l.effect,
+      blend: l.blend,
+      opacity: Number((l.opacity ?? 1).toFixed(2)),
+      speed: Number((l.speed ?? 1).toFixed(1)),
+      zone: l.zone || "all",
+      customKeys: Array.isArray(l.customKeys) ? [...l.customKeys] : [],
+      useCustomColors: Boolean(l.useCustomColors),
+      colorA: rgbToHex(l.colorA.r, l.colorA.g, l.colorA.b),
+      colorB: rgbToHex(l.colorB.r, l.colorB.g, l.colorB.b),
+    })),
   };
   try {
     localStorage.setItem("nt75_livefx_settings", JSON.stringify(payload));
@@ -2386,7 +2534,227 @@ function saveLiveFxSettings() {
   }
 }
 
+function renderLiveFxMaskHighlights() {
+  const active =
+    state.activeTab === "backlight" &&
+    liveFxEngine.mode === "layers" &&
+    liveFxPickingKeys;
+  const layer = active ? liveFxEngine.layers[selectedLiveFxLayerIdx] : null;
+  const keySet = layer && layer.zone === "custom" ? new Set(layer.customKeys || []) : null;
+  for (const [uiIdx, vis] of keycapVisuals.entries()) {
+    vis.el.classList.toggle("fx-mask-key", Boolean(keySet && keySet.has(uiIdx)));
+  }
+}
+
+function populateLiveFxLayerEffectOptions() {
+  const layerFxSel = $("liveFxLayerEffect");
+  if (!layerFxSel) return;
+  layerFxSel.innerHTML = "";
+  for (const cat of LIVE_FX_LAYER_CATEGORIES) {
+    const grp = document.createElement("optgroup");
+    grp.label = `── ${cat[state.lang] || cat.en} ──`;
+    const items = LIVE_FX_LAYER_EFFECTS.filter((fx) => fx.category === cat.id);
+    for (const fx of items) {
+      const opt = document.createElement("option");
+      opt.value = fx.id;
+      opt.textContent = fx[state.lang] || fx.en;
+      grp.appendChild(opt);
+    }
+    layerFxSel.appendChild(grp);
+  }
+}
+
+function renderLiveFxLayerEditor() {
+  const editor = $("liveFxLayerEditor");
+  if (!editor) return;
+  const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+  if (!layer) {
+    editor.style.display = "none";
+    return;
+  }
+  editor.style.display = "block";
+  const fxDef = LIVE_FX_LAYER_EFFECTS.find((f) => f.id === layer.effect);
+  if ($("liveFxLayerEditorTitle")) {
+    $("liveFxLayerEditorTitle").textContent = `Layer ${selectedLiveFxLayerIdx + 1}: ${
+      fxDef ? fxDef[state.lang] || fxDef.en : layer.effect
+    }`;
+  }
+  if ($("liveFxLayerEffect")) $("liveFxLayerEffect").value = layer.effect;
+  if ($("liveFxLayerBlend")) $("liveFxLayerBlend").value = layer.blend;
+  if ($("liveFxLayerZone")) $("liveFxLayerZone").value = layer.zone || "all";
+  if ($("liveFxLayerOpacity")) {
+    const pct = Math.round((layer.opacity ?? 1) * 100);
+    $("liveFxLayerOpacity").value = String(pct);
+    if ($("liveFxLayerOpacityVal")) $("liveFxLayerOpacityVal").textContent = `${pct}%`;
+  }
+  if ($("liveFxLayerSpeed")) {
+    const sp = Number(layer.speed ?? 1);
+    $("liveFxLayerSpeed").value = sp.toFixed(1);
+    if ($("liveFxLayerSpeedVal")) $("liveFxLayerSpeedVal").textContent = `${sp.toFixed(1)}x`;
+  }
+  if ($("liveFxLayerCustomColor")) $("liveFxLayerCustomColor").checked = Boolean(layer.useCustomColors);
+  if ($("liveFxLayerColorA")) {
+    $("liveFxLayerColorA").value = rgbToHex(layer.colorA.r, layer.colorA.g, layer.colorA.b);
+  }
+  if ($("liveFxLayerColorB")) {
+    $("liveFxLayerColorB").value = rgbToHex(layer.colorB.r, layer.colorB.g, layer.colorB.b);
+  }
+  const customBar = $("liveFxCustomZoneBar");
+  if (customBar) {
+    const isCustom = layer.zone === "custom";
+    customBar.style.display = isCustom ? "flex" : "none";
+    if (!isCustom) liveFxPickingKeys = false;
+    if ($("liveFxCustomKeyCount")) {
+      const cnt = Array.isArray(layer.customKeys) ? layer.customKeys.length : 0;
+      $("liveFxCustomKeyCount").textContent = `${cnt} phím`;
+    }
+    const pickBtn = $("btnLiveFxPickKeys");
+    if (pickBtn) {
+      pickBtn.classList.toggle("btn-accent", liveFxPickingKeys);
+      pickBtn.classList.toggle("btn-ghost", !liveFxPickingKeys);
+      pickBtn.textContent = liveFxPickingKeys ? "✓ Đang chọn phím (click phím ảo)" : "🎯 Chọn phím trên bàn phím ảo";
+    }
+  }
+}
+
+function renderLiveFxLayerList() {
+  const list = $("liveFxLayerList");
+  if (!list) return;
+  list.innerHTML = "";
+  const layers = liveFxEngine.layers;
+  if (selectedLiveFxLayerIdx >= layers.length) {
+    selectedLiveFxLayerIdx = Math.max(0, layers.length - 1);
+  }
+  const countBadge = $("liveFxLayerCount");
+  if (countBadge) countBadge.textContent = String(layers.length);
+  const addBtn = $("btnLiveFxAddLayer");
+  if (addBtn) addBtn.disabled = layers.length >= LIVE_FX_MAX_LAYERS;
+  const delSelectedBtn = $("btnLiveFxDeleteLayer");
+  if (delSelectedBtn) delSelectedBtn.disabled = layers.length <= 1;
+
+  // Render top-most layer first (visual Photoshop-style stack)
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const l = layers[i];
+    const row = document.createElement("div");
+    row.className = "livefx-layer-row" + (i === selectedLiveFxLayerIdx ? " active" : "") + (!l.enabled ? " disabled" : "");
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(l.enabled);
+    cb.title = "Bật / tắt lớp";
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", (e) => {
+      l.enabled = e.target.checked;
+      renderLiveFxLayerList();
+    });
+
+    const fxDef = LIVE_FX_LAYER_EFFECTS.find((f) => f.id === l.effect);
+    const zoneDef = LIVE_FX_ZONES.find((z) => z.id === l.zone);
+    const title = document.createElement("span");
+    title.className = "livefx-layer-title";
+    title.textContent = `L${i + 1} · ${fxDef ? fxDef[state.lang] || fxDef.en : l.effect}`;
+
+    const badge = document.createElement("span");
+    badge.className = "livefx-badge";
+    const zoneShort = l.zone === "custom" ? `${(l.customKeys || []).length}k` : (zoneDef ? zoneDef.id : "all");
+    badge.textContent = `${l.blend} · ${Math.round((l.opacity ?? 1) * 100)}% · ${zoneShort}`;
+
+    const actions = document.createElement("div");
+    actions.className = "livefx-layer-actions";
+
+    const upBtn = document.createElement("button");
+    upBtn.textContent = "▲";
+    upBtn.title = "Đưa lên trên";
+    upBtn.disabled = i >= layers.length - 1;
+    upBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (i < layers.length - 1) {
+        [layers[i], layers[i + 1]] = [layers[i + 1], layers[i]];
+        if (selectedLiveFxLayerIdx === i) selectedLiveFxLayerIdx = i + 1;
+        else if (selectedLiveFxLayerIdx === i + 1) selectedLiveFxLayerIdx = i;
+        renderLiveFxLayerList();
+        renderLiveFxLayerEditor();
+      }
+    });
+
+    const downBtn = document.createElement("button");
+    downBtn.textContent = "▼";
+    downBtn.title = "Đưa xuống dưới";
+    downBtn.disabled = i <= 0;
+    downBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (i > 0) {
+        [layers[i], layers[i - 1]] = [layers[i - 1], layers[i]];
+        if (selectedLiveFxLayerIdx === i) selectedLiveFxLayerIdx = i - 1;
+        else if (selectedLiveFxLayerIdx === i - 1) selectedLiveFxLayerIdx = i;
+        renderLiveFxLayerList();
+        renderLiveFxLayerEditor();
+      }
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "✕";
+    delBtn.title = "Xóa lớp";
+    delBtn.disabled = layers.length <= 1;
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (layers.length <= 1) return;
+      layers.splice(i, 1);
+      selectedLiveFxLayerIdx = Math.min(selectedLiveFxLayerIdx, layers.length - 1);
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+
+    actions.append(upBtn, downBtn, delBtn);
+    row.append(cb, title, badge, actions);
+    row.addEventListener("click", () => {
+      selectedLiveFxLayerIdx = i;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+    list.appendChild(row);
+  }
+}
+
+function setLiveFxMode(mode) {
+  liveFxEngine.mode = mode === "layers" ? "layers" : "single";
+  if (liveFxEngine.mode !== "layers") {
+    liveFxPickingKeys = false;
+  }
+  syncLiveFxControls();
+  renderLiveFxMaskHighlights();
+}
+
+function applyLiveFxPreset(presetId) {
+  const preset = LIVE_FX_PRESETS[presetId];
+  if (!preset) return;
+  const rawLayers = typeof preset === "function" ? preset() : (preset.layers || []);
+  liveFxEngine.mode = "layers";
+  liveFxEngine.layers = rawLayers.slice(0, LIVE_FX_MAX_LAYERS).map((l, idx) =>
+    createLiveFxLayer({
+      ...l,
+      colorA: { ...l.colorA },
+      colorB: { ...l.colorB },
+      customKeys: [...(l.customKeys || [])],
+      name: `Layer ${idx + 1}`,
+    })
+  );
+  selectedLiveFxLayerIdx = 0;
+  liveFxPickingKeys = false;
+  syncLiveFxControls();
+  renderLiveFxMaskHighlights();
+  showToast(`Đã nạp preset: ${presetId}`);
+}
+
 function syncLiveFxControls() {
+  const isLayers = liveFxEngine.mode === "layers";
+  if ($("btnLiveFxModeSingle")) $("btnLiveFxModeSingle").classList.toggle("active", !isLayers);
+  if ($("btnLiveFxModeLayers")) $("btnLiveFxModeLayers").classList.toggle("active", isLayers);
+  if ($("liveFxSingleControls")) $("liveFxSingleControls").style.display = isLayers ? "none" : "block";
+  if ($("liveFxLayerStudio")) $("liveFxLayerStudio").style.display = isLayers ? "block" : "none";
+
   if ($("liveFxEffectSelect")) $("liveFxEffectSelect").value = liveFxEngine.effect;
   if ($("liveFxSpeed")) {
     $("liveFxSpeed").value = liveFxEngine.speed.toFixed(1);
@@ -2401,6 +2769,11 @@ function syncLiveFxControls() {
   if ($("liveFxColorA")) $("liveFxColorA").value = rgbToHex(liveFxEngine.colorA.r, liveFxEngine.colorA.g, liveFxEngine.colorA.b);
   if ($("liveFxColorB")) $("liveFxColorB").value = rgbToHex(liveFxEngine.colorB.r, liveFxEngine.colorB.g, liveFxEngine.colorB.b);
   if ($("liveFxFpsSelect")) $("liveFxFpsSelect").value = String(liveFxEngine.targetFps);
+
+  if (isLayers) {
+    renderLiveFxLayerList();
+    renderLiveFxLayerEditor();
+  }
 }
 
 function renderLiveFxControls() {
@@ -2412,6 +2785,27 @@ function renderLiveFxControls() {
       opt.value = fx.id;
       opt.textContent = fx[state.lang] || fx.en;
       fxSel.appendChild(opt);
+    }
+  }
+  populateLiveFxLayerEffectOptions(selectedLiveFxLayerCat);
+  const blendSel = $("liveFxLayerBlend");
+  if (blendSel) {
+    blendSel.innerHTML = "";
+    for (const bm of LIVE_FX_BLEND_MODES) {
+      const opt = document.createElement("option");
+      opt.value = bm.id;
+      opt.textContent = bm[state.lang] || bm.en;
+      blendSel.appendChild(opt);
+    }
+  }
+  const zoneSel = $("liveFxLayerZone");
+  if (zoneSel) {
+    zoneSel.innerHTML = "";
+    for (const z of LIVE_FX_ZONES) {
+      const opt = document.createElement("option");
+      opt.value = z.id;
+      opt.textContent = z[state.lang] || z.en;
+      zoneSel.appendChild(opt);
     }
   }
   syncLiveFxControls();
@@ -2427,6 +2821,9 @@ function updateLiveFxStatusUI() {
   badge.classList.toggle("connected", liveFxEngine.running);
   if (!liveFxEngine.running) {
     txt.textContent = t("musicStatusIdle");
+  } else if (f75Dev.connected) {
+    const modeTag = liveFxEngine.mode === "layers" ? ` (${liveFxEngine.layers.filter((l) => l.enabled).length} lớp)` : "";
+    txt.textContent = `Đang stream Live RAM -> F-englingdu F75${modeTag}`;
   } else if (!dev.connected || dev.demoMode) {
     txt.textContent = t("musicStatusScreenOnly");
   } else if (dev._liveLastError) {
@@ -2445,6 +2842,8 @@ function updateMusicStatusUI() {
   badge.classList.toggle("connected", musicEngine.running);
   if (!musicEngine.running) {
     txt.textContent = t("musicStatusIdle");
+  } else if (f75Dev.connected) {
+    txt.textContent = "Đang stream Nháy theo nhạc -> F-englingdu F75 (RAM)";
   } else if (!dev.connected || dev.demoMode) {
     txt.textContent = t("musicStatusScreenOnly");
   } else if (dev._liveLastError) {
@@ -2530,7 +2929,10 @@ async function startMusicMode(source) {
     }
     musicEngine.brightnessScale = Math.max(0.25, (state.config.brightness || 4) / 4);
 
-    if (dev.connected) {
+    if (f75Dev.connected) {
+      await f75Dev.enterLiveRgb();
+      musicHwReady = true;
+    } else if (dev.connected) {
       await dev.enterMusicMode();
       musicHwReady = true;
     }
@@ -2542,8 +2944,12 @@ async function startMusicMode(source) {
         if (!isHidden) {
           applyLiveMusicColorsToDom(colors);
         }
-        if (shouldSendHw && musicHwReady && dev.connected) {
-          dev.writeLiveRgbFrame(colors);
+        if (shouldSendHw && musicHwReady) {
+          if (f75Dev.connected) {
+            f75Dev.sendLiveRgbFrame(colors);
+          } else if (dev.connected) {
+            dev.writeLiveRgbFrame(colors);
+          }
         }
       },
       onStop: () => {
@@ -2571,12 +2977,16 @@ async function stopMusicMode(restoreHw = true) {
   clearMusicCanvas();
   updateMusicStatusUI();
 
-  // Always send CMD 0x13 to clear XRAM live RGB flag whenever Music Mode was active,
-  // even when switching directly to another lighting mode or Per-Key RGB!
-  if (wasLive && dev.connected) {
-    try {
-      await dev.exitMusicMode();
-    } catch (_) {}
+  if (wasLive) {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.exitLiveRgb(state.config);
+      } catch (_) {}
+    } else if (dev.connected) {
+      try {
+        await dev.exitMusicMode();
+      } catch (_) {}
+    }
   }
 
   if (restoreHw && state.config.ledModeHw === 29) {
@@ -2588,10 +2998,19 @@ async function stopMusicMode(restoreHw = true) {
 }
 
 async function startLiveFxMode() {
+  if (!dev.connected && !f75Dev.connected) {
+    showToast(t("msgNeedConnect"), true);
+    return;
+  }
   if (musicEngine.running) await stopMusicMode(false);
   liveFxHwReady = false;
+  liveFxEngine.setLayout(f75Dev.connected || state.deviceModel === "f75" ? F75_LAYOUT : NT75_LAYOUT);
+
   try {
-    if (dev.connected) {
+    if (f75Dev.connected) {
+      await f75Dev.enterLiveRgb();
+      liveFxHwReady = true;
+    } else if (dev.connected) {
       await dev.enterMusicMode();
       liveFxHwReady = true;
     }
@@ -2601,8 +3020,12 @@ async function startLiveFxMode() {
         if (!isHidden) {
           applyLiveMusicColorsToDom(colors);
         }
-        if (shouldSendHw && liveFxHwReady && dev.connected) {
-          dev.writeLiveRgbFrame(colors);
+        if (shouldSendHw && liveFxHwReady) {
+          if (f75Dev.connected) {
+            f75Dev.sendLiveRgbFrame(colors);
+          } else if (dev.connected) {
+            dev.writeLiveRgbFrame(colors);
+          }
         }
       },
     });
@@ -2621,13 +3044,21 @@ async function stopLiveFxMode(showNotice = true) {
   const wasRunning = liveFxEngine.running;
   const wasLive = wasRunning || liveFxHwReady;
   liveFxHwReady = false;
+  liveFxPickingKeys = false;
   liveFxEngine.stop();
+  renderLiveFxMaskHighlights();
   updateLiveFxStatusUI();
 
-  if (wasLive && dev.connected) {
-    try {
-      await dev.exitMusicMode();
-    } catch (_) {}
+  if (wasLive) {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.exitLiveRgb(state.config);
+      } catch (_) {}
+    } else if (dev.connected) {
+      try {
+        await dev.exitMusicMode();
+      } catch (_) {}
+    }
   }
 
   renderKeyboard();
@@ -2977,6 +3408,11 @@ function switchSysSubTab(sub) {
 function wireEvents() {
   if (!("hid" in navigator)) $("webhidWarning").style.display = "block";
 
+  if ($("themeToggle")) {
+    $("themeToggle").querySelectorAll("button[data-theme-pref]").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themePref));
+    });
+  }
   $("langVi").addEventListener("click", () => {
     state.lang = "vi";
     try { localStorage.setItem("nt75_lang", "vi"); } catch (_) {}
@@ -3101,6 +3537,9 @@ function wireEvents() {
           f75Dev.log("SYS", `F75 initial read warning: ${readErr.message}`);
         }
         const f75Name = f75Match.productId === 0x0150 ? "F-englingdu F75 (2.4G)" : "F-englingdu F75";
+        if (tftState.encodedFrames.length === 0) {
+          loadF75TftCache(true).catch(() => {});
+        }
         showToast(t("msgConnected", { name: f75Name }));
         return;
       }
@@ -3792,6 +4231,154 @@ function wireEvents() {
     });
   }
 
+  // Multi-Layer Live FX Studio controls (up to 8 stacked layers)
+  if ($("btnLiveFxModeSingle")) {
+    $("btnLiveFxModeSingle").addEventListener("click", () => setLiveFxMode("single"));
+  }
+  if ($("btnLiveFxModeLayers")) {
+    $("btnLiveFxModeLayers").addEventListener("click", () => setLiveFxMode("layers"));
+  }
+  document.querySelectorAll("[data-fx-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => applyLiveFxPreset(btn.dataset.fxPreset));
+  });
+  if ($("btnLiveFxAddLayer")) {
+    $("btnLiveFxAddLayer").addEventListener("click", () => {
+      if (liveFxEngine.layers.length >= LIVE_FX_MAX_LAYERS) return;
+      const newLayer = createLiveFxLayer({
+        name: `Layer ${liveFxEngine.layers.length + 1}`,
+        effect: "sparkle",
+        blend: "add",
+        opacity: 0.85,
+        speed: 1.0,
+        zone: "all",
+      });
+      liveFxEngine.layers.push(newLayer);
+      selectedLiveFxLayerIdx = liveFxEngine.layers.length - 1;
+      liveFxPickingKeys = false;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("btnLiveFxDeleteLayer")) {
+    $("btnLiveFxDeleteLayer").addEventListener("click", () => {
+      if (liveFxEngine.layers.length <= 1) return;
+      liveFxEngine.layers.splice(selectedLiveFxLayerIdx, 1);
+      selectedLiveFxLayerIdx = Math.min(selectedLiveFxLayerIdx, liveFxEngine.layers.length - 1);
+      liveFxPickingKeys = false;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("liveFxLayerCatTabs")) {
+    $("liveFxLayerCatTabs").querySelectorAll("button[data-fx-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cat = btn.dataset.fxCat || "basic";
+        populateLiveFxLayerEffectOptions(cat);
+        const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+        const firstInCat = LIVE_FX_LAYER_EFFECTS.find((f) => f.category === cat);
+        if (layer && firstInCat && !LIVE_FX_LAYER_EFFECTS.some((f) => f.category === cat && f.id === layer.effect)) {
+          layer.effect = firstInCat.id;
+          if ($("liveFxLayerEffect")) $("liveFxLayerEffect").value = layer.effect;
+          renderLiveFxLayerList();
+          renderLiveFxLayerEditor();
+        }
+      });
+    });
+  }
+  if ($("liveFxLayerEffect")) {
+    $("liveFxLayerEffect").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.effect = e.target.value;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+    });
+  }
+  if ($("liveFxLayerBlend")) {
+    $("liveFxLayerBlend").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.blend = e.target.value;
+      renderLiveFxLayerList();
+    });
+  }
+  if ($("liveFxLayerZone")) {
+    $("liveFxLayerZone").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.zone = e.target.value;
+      if (layer.zone !== "custom") liveFxPickingKeys = false;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("btnLiveFxPickKeys")) {
+    $("btnLiveFxPickKeys").addEventListener("click", () => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer || layer.zone !== "custom") return;
+      liveFxPickingKeys = !liveFxPickingKeys;
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("btnLiveFxClearKeys")) {
+    $("btnLiveFxClearKeys").addEventListener("click", () => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.customKeys = [];
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("liveFxLayerOpacity")) {
+    $("liveFxLayerOpacity").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      const pct = Math.max(0, Math.min(100, Number(e.target.value)));
+      layer.opacity = pct / 100;
+      if ($("liveFxLayerOpacityVal")) $("liveFxLayerOpacityVal").textContent = `${pct}%`;
+      renderLiveFxLayerList();
+    });
+  }
+  if ($("liveFxLayerSpeed")) {
+    $("liveFxLayerSpeed").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      const sp = Math.max(0.2, Math.min(3.0, Number(e.target.value)));
+      layer.speed = sp;
+      if ($("liveFxLayerSpeedVal")) $("liveFxLayerSpeedVal").textContent = `${sp.toFixed(1)}x`;
+    });
+  }
+  if ($("liveFxLayerCustomColor")) {
+    $("liveFxLayerCustomColor").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.useCustomColors = e.target.checked;
+    });
+  }
+  if ($("liveFxLayerColorA")) {
+    $("liveFxLayerColorA").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.colorA = hexToRgbObj(e.target.value);
+      layer.useCustomColors = true;
+      if ($("liveFxLayerCustomColor")) $("liveFxLayerCustomColor").checked = true;
+    });
+  }
+  if ($("liveFxLayerColorB")) {
+    $("liveFxLayerColorB").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.colorB = hexToRgbObj(e.target.value);
+      layer.useCustomColors = true;
+      if ($("liveFxLayerCustomColor")) $("liveFxLayerCustomColor").checked = true;
+    });
+  }
+
   // Tester controls
   $("testerThreshold").addEventListener("input", (e) => {
     testerState.thresholdMs = Number(e.target.value);
@@ -4422,8 +5009,12 @@ if (isDesktopRawKeySupported()) {
 }
 
 window.addEventListener("keydown", (e) => {
-  // Mode 7 (Reaction): light up the exact key being typed on the virtual keyboard
-  if (Number(state.config.ledModeHw) === 7 && !e.repeat) {
+  if (liveFxEngine.running && !e.repeat) {
+    const uiIdx = DOM_CODE_TO_UI[e.code];
+    if (uiIdx !== undefined) liveFxEngine.triggerKeyPulse(uiIdx);
+  }
+  // Mode 7 (Reaction): light up the exact key being typed on the virtual keyboard (skip during Live FX / Music)
+  if (Number(state.config.ledModeHw) === 7 && !e.repeat && !liveFxEngine.running && !musicEngine.running) {
     const uiIdx = DOM_CODE_TO_UI[e.code];
     if (uiIdx !== undefined) triggerRgbReactivePulse(uiIdx);
   }
@@ -4707,16 +5298,191 @@ function initLayoutScaleAndSplitter() {
 /* ==================== MULTI-KEYBOARD MODEL & F75 128x128 TFT SCREEN STUDIO ==================== */
 const tftState = {
   file: null,
+  fileName: "",
   sourceFrames: [], // Array of { bitmap/canvas, durationMs }
   encodedFrames: [], // Array of Uint8Array(32768) RGB565BE
   previewCanvases: [], // Array of 128x128 canvases for smooth preview
   delayMs: 80,
   fitMode: "cover",
+  cropZoom: 1.0,
+  cropX: 0, // -100..+100 (% offset)
+  cropY: 0, // -100..+100 (% offset)
   bgColor: "#000000",
   animIdx: 0,
   animTimer: null,
   uploading: false,
 };
+
+let tftCropRebuildTimer = null;
+
+function openF75TftCacheDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
+    const req = indexedDB.open("nt75_f75_tft_cache_v1", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("screens")) db.createObjectStore("screens");
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+  });
+}
+
+async function saveF75TftCache() {
+  try {
+    if (!tftState.encodedFrames || tftState.encodedFrames.length === 0) return;
+    const db = await openF75TftCacheDb();
+    const tx = db.transaction("screens", "readwrite");
+    tx.objectStore("screens").put(
+      {
+        fileName: tftState.fileName || "Ảnh đã nạp gần nhất",
+        delayMs: tftState.delayMs,
+        frames: tftState.encodedFrames.map((f) => f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength)),
+        savedAt: Date.now(),
+      },
+      "last_uploaded"
+    );
+    await new Promise((res, rej) => {
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  } catch (_) {}
+}
+
+function decodeRgb565BeToCanvas(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const c = document.createElement("canvas");
+  c.width = F75_SCREEN_W;
+  c.height = F75_SCREEN_H;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(F75_SCREEN_W, F75_SCREEN_H);
+  const dst = img.data;
+  const pxCount = F75_SCREEN_W * F75_SCREEN_H;
+  for (let i = 0; i < pxCount; i++) {
+    const hi = bytes[i * 2] || 0;
+    const lo = bytes[i * 2 + 1] || 0;
+    const v = (hi << 8) | lo;
+    const r = ((v >> 11) & 0x1f) * 255 / 31;
+    const g = ((v >> 5) & 0x3f) * 255 / 63;
+    const b = (v & 0x1f) * 255 / 31;
+    dst[i * 4] = Math.round(r);
+    dst[i * 4 + 1] = Math.round(g);
+    dst[i * 4 + 2] = Math.round(b);
+    dst[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+async function loadF75TftCache(silent = false) {
+  try {
+    const db = await openF75TftCacheDb();
+    const rec = await new Promise((resolve, reject) => {
+      const tx = db.transaction("screens", "readonly");
+      const req = tx.objectStore("screens").get("last_uploaded");
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!rec || !Array.isArray(rec.frames) || rec.frames.length === 0) {
+      if (!silent) {
+        showToast("Firmware F75 không hỗ trợ đọc ngược ảnh từ Flash — chưa có bản lưu gần nhất trên trình duyệt này.", true);
+      }
+      return false;
+    }
+    const canvases = rec.frames.map((ab) => decodeRgb565BeToCanvas(ab));
+    tftState.file = null;
+    tftState.fileName = rec.fileName || "Ảnh đã nạp gần nhất";
+    tftState.sourceFrames = canvases;
+    tftState.previewCanvases = canvases;
+    tftState.encodedFrames = rec.frames.map((ab) => new Uint8Array(ab));
+    tftState.delayMs = Math.max(30, Math.min(500, Number(rec.delayMs) || 80));
+    tftState.cropZoom = 1.0;
+    tftState.cropX = 0;
+    tftState.cropY = 0;
+    if ($("screenFileName")) $("screenFileName").textContent = `${tftState.fileName} (đã lưu)`;
+    if ($("screenDelaySlider")) $("screenDelaySlider").value = String(tftState.delayMs);
+    if ($("screenDelayVal")) {
+      $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
+    }
+    const count = tftState.encodedFrames.length;
+    const totalKb = Math.round((count * F75_SCREEN_W * F75_SCREEN_H * 2) / 1024);
+    if ($("screenFrameCount")) $("screenFrameCount").textContent = `${count} / ${F75_MAX_GIF_FRAMES}`;
+    if ($("screenPayloadSize")) $("screenPayloadSize").textContent = `${totalKb} KB`;
+    const isF75Wireless = Boolean(f75Dev.connected && f75Dev.device && f75Dev.device.productId === 0x0150);
+    if ($("btnScreenUpload")) $("btnScreenUpload").disabled = isF75Wireless || count === 0 || tftState.uploading;
+    syncTftCropControls();
+    restartTftPreviewAnim();
+    if (!silent) showToast(`Đã tải lại ảnh/GIF gần nhất (${count} khung hình)!`);
+    return true;
+  } catch (_) {
+    if (!silent) showToast("Không thể đọc bộ nhớ đệm ảnh màn hình.", true);
+    return false;
+  }
+}
+
+function syncTftCropControls() {
+  const isCustom = tftState.fitMode === "custom";
+  if ($("screenCropControls")) $("screenCropControls").style.display = isCustom ? "flex" : "none";
+  if ($("screenPreviewCanvas")) {
+    $("screenPreviewCanvas").style.cursor = isCustom && tftState.sourceFrames.length > 0 ? "grab" : "default";
+  }
+  const zoomPct = Math.round((tftState.cropZoom || 1) * 100);
+  if ($("screenCropZoom")) $("screenCropZoom").value = String(zoomPct);
+  if ($("screenCropZoomVal")) $("screenCropZoomVal").textContent = `${zoomPct}%`;
+  if ($("screenCropX")) $("screenCropX").value = String(Math.round(tftState.cropX || 0));
+  if ($("screenCropXVal")) $("screenCropXVal").textContent = `${Math.round(tftState.cropX || 0)}%`;
+  if ($("screenCropY")) $("screenCropY").value = String(Math.round(tftState.cropY || 0));
+  if ($("screenCropYVal")) $("screenCropYVal").textContent = `${Math.round(tftState.cropY || 0)}%`;
+}
+
+function renderTftSourceFrameToCanvas(src, ctx) {
+  ctx.fillStyle = tftState.bgColor || "#000000";
+  ctx.fillRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+  const sw = src.width || F75_SCREEN_W;
+  const sh = src.height || F75_SCREEN_H;
+  if (tftState.fitMode === "custom") {
+    const baseScale = Math.max(F75_SCREEN_W / sw, F75_SCREEN_H / sh);
+    const scale = baseScale * Math.max(1.0, Math.min(3.5, tftState.cropZoom || 1.0));
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const maxPanX = Math.max(0, (dw - F75_SCREEN_W) / 2);
+    const maxPanY = Math.max(0, (dh - F75_SCREEN_H) / 2);
+    const dx = (F75_SCREEN_W - dw) / 2 + ((tftState.cropX || 0) / 100) * maxPanX;
+    const dy = (F75_SCREEN_H - dh) / 2 + ((tftState.cropY || 0) / 100) * maxPanY;
+    ctx.drawImage(src, dx, dy, dw, dh);
+  } else {
+    const scale =
+      tftState.fitMode === "contain"
+        ? Math.min(F75_SCREEN_W / sw, F75_SCREEN_H / sh)
+        : Math.max(F75_SCREEN_W / sw, F75_SCREEN_H / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const dx = (F75_SCREEN_W - dw) / 2;
+    const dy = (F75_SCREEN_H - dh) / 2;
+    ctx.drawImage(src, dx, dy, dw, dh);
+  }
+}
+
+function previewLiveTftCropFrame() {
+  const src = tftState.sourceFrames[tftState.animIdx] || tftState.sourceFrames[0];
+  if (!src) return;
+  for (const target of [$("screenPreviewCanvas"), $("chassisTftCanvas")]) {
+    if (!target) continue;
+    const ctx = target.getContext("2d");
+    if (ctx) renderTftSourceFrameToCanvas(src, ctx);
+  }
+}
+
+function scheduleTftCropRebuild() {
+  previewLiveTftCropFrame();
+  if (tftCropRebuildTimer) clearTimeout(tftCropRebuildTimer);
+  tftCropRebuildTimer = setTimeout(() => {
+    tftCropRebuildTimer = null;
+    if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+  }, 120);
+}
 
 function setDeviceModel(model) {
   const chosen = model === "f75" ? "f75" : "nt75";
@@ -4735,6 +5501,21 @@ function setDeviceModel(model) {
   if (chosen !== "f75" && state.activeTab === "screen") {
     switchTab("keymap");
   }
+  const fnGuideNt75 = $("fnGuideGridNt75");
+  const fnGuideF75 = $("fnGuideGridF75");
+  const fnGuideTitle = $("sysFnGuideTitleEl");
+  if (fnGuideNt75) fnGuideNt75.style.display = chosen === "f75" ? "none" : "";
+  if (fnGuideF75) fnGuideF75.style.display = chosen === "f75" ? "" : "none";
+  if (fnGuideTitle) {
+    fnGuideTitle.textContent =
+      chosen === "f75"
+        ? "Hướng dẫn tổ hợp phím Fn cứng (Mặc định firmware F-englingdu F75)"
+        : t("sysFnGuideTitle");
+  }
+  applyTheme(state.themePref);
+applyCaseColor(state.caseColor);
+  renderLightModeSelect();
+  renderMusicControls();
   applySideLedPreview();
   syncConfigControls();
   renderKeyboard();
@@ -4809,20 +5590,7 @@ function rebuildEncodedTftFrames() {
     c.width = F75_SCREEN_W;
     c.height = F75_SCREEN_H;
     const ctx = c.getContext("2d", { willReadFrequently: true });
-    ctx.fillStyle = tftState.bgColor || "#000000";
-    ctx.fillRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
-
-    const sw = src.width || F75_SCREEN_W;
-    const sh = src.height || F75_SCREEN_H;
-    const scale =
-      tftState.fitMode === "contain"
-        ? Math.min(F75_SCREEN_W / sw, F75_SCREEN_H / sh)
-        : Math.max(F75_SCREEN_W / sw, F75_SCREEN_H / sh);
-    const dw = sw * scale;
-    const dh = sh * scale;
-    const dx = (F75_SCREEN_W - dw) / 2;
-    const dy = (F75_SCREEN_H - dh) / 2;
-    ctx.drawImage(src, dx, dy, dw, dh);
+    renderTftSourceFrameToCanvas(src, ctx);
 
     const imgData = ctx.getImageData(0, 0, F75_SCREEN_W, F75_SCREEN_H);
     tftState.previewCanvases.push(c);
@@ -4897,12 +5665,17 @@ function initF75ScreenStudio() {
         $("screenFileName").textContent = file.name;
         const { rawFrames, detectedDelayMs } = await decodeImageOrGifFile(file);
         tftState.file = file;
+        tftState.fileName = file.name;
         tftState.sourceFrames = rawFrames;
+        tftState.cropZoom = 1.0;
+        tftState.cropX = 0;
+        tftState.cropY = 0;
         tftState.delayMs = Math.round(detectedDelayMs / 10) * 10;
         if ($("screenDelaySlider")) $("screenDelaySlider").value = String(tftState.delayMs);
         if ($("screenDelayVal")) {
           $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
         }
+        syncTftCropControls();
         rebuildEncodedTftFrames();
       } catch (err) {
         showToast(err.message || "Không thể giải mã ảnh/GIF.", true);
@@ -4914,8 +5687,84 @@ function initF75ScreenStudio() {
   if ($("screenFitMode")) {
     $("screenFitMode").addEventListener("change", (e) => {
       tftState.fitMode = e.target.value;
+      syncTftCropControls();
       if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
     });
+  }
+  if ($("btnScreenLoadCached")) {
+    $("btnScreenLoadCached").addEventListener("click", () => loadF75TftCache(false));
+  }
+  if ($("screenCropZoom")) {
+    $("screenCropZoom").addEventListener("input", (e) => {
+      tftState.cropZoom = Math.max(1.0, Math.min(3.5, (Number(e.target.value) || 100) / 100));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+  }
+  if ($("screenCropX")) {
+    $("screenCropX").addEventListener("input", (e) => {
+      tftState.cropX = Math.max(-100, Math.min(100, Number(e.target.value) || 0));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+  }
+  if ($("screenCropY")) {
+    $("screenCropY").addEventListener("input", (e) => {
+      tftState.cropY = Math.max(-100, Math.min(100, Number(e.target.value) || 0));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+  }
+  if ($("btnScreenResetCrop")) {
+    $("btnScreenResetCrop").addEventListener("click", () => {
+      tftState.cropZoom = 1.0;
+      tftState.cropX = 0;
+      tftState.cropY = 0;
+      syncTftCropControls();
+      if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+    });
+  }
+  const previewCanvas = $("screenPreviewCanvas");
+  if (previewCanvas) {
+    let cropDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    previewCanvas.addEventListener("pointerdown", (e) => {
+      if (tftState.fitMode !== "custom" || tftState.sourceFrames.length === 0) return;
+      cropDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      startPanX = tftState.cropX;
+      startPanY = tftState.cropY;
+      previewCanvas.style.cursor = "grabbing";
+      try { previewCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    previewCanvas.addEventListener("pointermove", (e) => {
+      if (!cropDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      tftState.cropX = Math.max(-100, Math.min(100, Math.round(startPanX + dx * 1.4)));
+      tftState.cropY = Math.max(-100, Math.min(100, Math.round(startPanY + dy * 1.4)));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+    const endDrag = () => {
+      if (!cropDragging) return;
+      cropDragging = false;
+      previewCanvas.style.cursor = tftState.fitMode === "custom" ? "grab" : "default";
+    };
+    previewCanvas.addEventListener("pointerup", endDrag);
+    previewCanvas.addEventListener("pointercancel", endDrag);
+    previewCanvas.addEventListener("wheel", (e) => {
+      if (tftState.fitMode !== "custom" || tftState.sourceFrames.length === 0) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      tftState.cropZoom = Math.max(1.0, Math.min(3.5, Math.round((tftState.cropZoom + delta) * 20) / 20));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    }, { passive: false });
   }
   if ($("screenBgColor")) {
     $("screenBgColor").addEventListener("input", (e) => {
@@ -5015,6 +5864,7 @@ function initF75ScreenStudio() {
           $("screenProgressLabel").textContent =
             state.lang === "vi" ? `Đang nạp khung ${cur} / ${tot}...` : `Flashing frame ${cur} / ${tot}...`;
         });
+        if (ok) saveF75TftCache();
         showToast(ok ? t("msgScreenUploaded") : t("msgScreenCancelled"), !ok);
       } catch (err) {
         showToast(err.message, true);
@@ -5072,6 +5922,7 @@ function initIdealSliderTicks() {
 // Bootstrap
 initDefaults();
 loadLiveFxSettings();
+applyTheme(state.themePref);
 applyCaseColor(state.caseColor);
 renderModifierChips();
 renderColorSwatches();

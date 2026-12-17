@@ -75,6 +75,12 @@
       <button id="btnConnect" class="btn btn-primary btn-sm" data-i18n="connectBtn">Kết nối</button>
       <button id="btnDisconnect" class="btn btn-danger btn-sm" style="display:none" data-i18n="disconnectBtn">Ngắt kết nối</button>
 
+      <div class="lang-toggle theme-toggle" id="themeToggle" role="group" aria-label="Theme">
+        <button id="themeAuto" data-theme-pref="system" title="Theo trình duyệt / hệ thống (Auto)">Auto</button>
+        <button id="themeDark" data-theme-pref="dark" title="Giao diện Tối (Dark)">☾</button>
+        <button id="themeLight" data-theme-pref="light" title="Giao diện Sáng (Light)">☀</button>
+      </div>
+
       <div class="lang-toggle" role="group" aria-label="Language">
         <button id="langVi" class="active">VI</button>
         <button id="langEn">EN</button>
@@ -333,7 +339,7 @@
             <input id="lightSpeed" type="range" min="0" max="4" value="2" data-ideal="2" data-ideal-label="2 / 4" />
           </div>
 
-          <div class="setting-row">
+          <div id="lightDirRow" class="setting-row">
             <label data-i18n="lightDirLabel">Hướng chuyển động:</label>
             <div class="chip-grid">
               <button id="dirLR" class="chip active" data-i18n="lightDirLR">Trái → Phải</button>
@@ -522,35 +528,102 @@
             <div class="music-controls-bar">
               <button id="btnLiveFxStart" class="btn btn-primary btn-sm" data-i18n="liveFxBtnStart">▶ Bật Live FX</button>
               <button id="btnLiveFxStop" class="btn btn-danger btn-sm" style="display:none;" data-i18n="liveFxBtnStop">⏹ Dừng Live FX</button>
+              <div class="livefx-mode-pills" style="display:inline-flex; gap:4px; margin-left:8px;">
+                <button id="btnLiveFxModeSingle" class="btn btn-sm active" type="button">Hiệu ứng đơn</button>
+                <button id="btnLiveFxModeLayers" class="btn btn-sm" type="button">✨ Nạp chồng đa lớp (8)</button>
+              </div>
               <button id="btnLiveFxSave" class="btn btn-teal btn-sm" style="margin-left:auto;" data-i18n="liveFxBtnSave">💾 Lưu cấu hình trên app</button>
             </div>
           </div>
 
-          <div class="setting-row">
-            <label data-i18n="liveFxEffectLabel">Hiệu ứng Live FX:</label>
-            <select id="liveFxEffectSelect" style="min-width:260px;"></select>
-          </div>
-
-          <div class="setting-row">
-            <label><span data-i18n="liveFxSpeedLabel">Tốc độ chuyển động:</span> <strong id="liveFxSpeedVal" style="color:var(--via-accent)">1.0x</strong></label>
-            <input id="liveFxSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" data-ideal="1.0" data-ideal-label="1.0x" />
-          </div>
-
-          <div class="setting-row">
-            <label><span data-i18n="liveFxBrightnessLabel">Độ sáng Live FX:</span> <strong id="liveFxBrightnessVal" style="color:var(--via-accent)">100%</strong></label>
-            <input id="liveFxBrightness" type="range" min="10" max="100" step="5" value="100" data-ideal="100" data-ideal-label="100%" />
-          </div>
-
-          <div class="setting-row">
-            <label data-i18n="liveFxColorModeLabel">Tùy chỉnh màu sắc:</label>
-            <div class="rgb-row">
-              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
-                <input id="liveFxCustomColors" type="checkbox" />
-                <span data-i18n="liveFxUseCustomColors">Dùng 2 màu tự chọn</span>
-              </label>
-              <label class="muted"><span data-i18n="liveFxColorALabel">Màu chính</span> <input id="liveFxColorA" type="color" value="#00ff64" /></label>
-              <label class="muted"><span data-i18n="liveFxColorBLabel">Màu nền</span> <input id="liveFxColorB" type="color" value="#001e55" /></label>
+          <!-- Single-Effect Mode Controls (100% preserved) -->
+          <div id="liveFxSingleControls" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="setting-row">
+              <label data-i18n="liveFxEffectLabel">Hiệu ứng Live FX:</label>
+              <select id="liveFxEffectSelect" style="min-width:260px;"></select>
             </div>
+
+            <div class="setting-row">
+              <label><span data-i18n="liveFxSpeedLabel">Tốc độ chuyển động:</span> <strong id="liveFxSpeedVal" style="color:var(--via-accent)">1.0x</strong></label>
+              <input id="liveFxSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" data-ideal="1.0" data-ideal-label="1.0x" />
+            </div>
+
+            <div class="setting-row">
+              <label data-i18n="liveFxColorModeLabel">Tùy chỉnh màu sắc:</label>
+              <div class="rgb-row">
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                  <input id="liveFxCustomColors" type="checkbox" />
+                  <span data-i18n="liveFxUseCustomColors">Dùng 2 màu tự chọn</span>
+                </label>
+                <label class="muted"><span data-i18n="liveFxColorALabel">Màu chính</span> <input id="liveFxColorA" type="color" value="#00ff64" /></label>
+                <label class="muted"><span data-i18n="liveFxColorBLabel">Màu nền</span> <input id="liveFxColorB" type="color" value="#001e55" /></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Multi-Layer Overlay Studio (Up to 8 stacked layers with Blend Modes & Custom Key Zones) -->
+          <div id="liveFxLayerStudio" style="display:none; flex-direction:column; gap:10px;">
+            <div class="card" style="padding:10px 12px;">
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                <strong style="font-size:12.5px;">Danh sách lớp chồng (<span id="liveFxLayerCount">0</span> / 8)</strong>
+                <button id="btnLiveFxAddLayer" class="btn btn-primary btn-sm" type="button">+ Thêm lớp</button>
+                <button id="btnLiveFxDeleteLayer" class="btn btn-danger btn-sm" type="button">✕ Xóa lớp</button>
+                <span class="muted" style="font-size:11.5px; margin-left:auto;">Mẫu nhanh:</span>
+                <button class="btn btn-sm" type="button" data-fx-preset="cyberpunk">Cyberpunk</button>
+                <button class="btn btn-sm" type="button" data-fx-preset="ember_meteor">Fire + Meteor</button>
+                <button class="btn btn-sm" type="button" data-fx-preset="gaming_wasd">Gaming WASD</button>
+              </div>
+              <div id="liveFxLayerList" class="livefx-layer-list"></div>
+            </div>
+
+            <div id="liveFxLayerEditor" class="card" style="padding:10px 12px; display:flex; flex-direction:column; gap:8px;">
+              <strong id="liveFxLayerEditorTitle" style="font-size:12.5px; color:var(--via-teal);">Chỉnh sửa Lớp #1</strong>
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+                  <span class="muted">Hiệu ứng lớp:</span>
+                  <select id="liveFxLayerEffect"></select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+                  <span class="muted">Chế độ hòa trộn (Blend Mode):</span>
+                  <select id="liveFxLayerBlend"></select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+                  <span class="muted">Vùng phím áp dụng (Zone):</span>
+                  <select id="liveFxLayerZone"></select>
+                </label>
+              </div>
+
+              <div id="liveFxCustomZoneBar" style="display:none; align-items:center; flex-wrap:wrap; gap:8px; padding:7px 9px; border-radius:6px; background:rgba(45,212,191,0.08); border:1px solid rgba(45,212,191,0.28);">
+                <button id="btnLiveFxPickKeys" class="btn btn-teal btn-sm" type="button">🖱️ Bật chọn phím trên bàn phím ảo</button>
+                <span id="liveFxCustomKeyCount" class="muted" style="font-size:12px;">Đã chọn: 0 phím</span>
+                <button id="btnLiveFxClearKeys" class="btn btn-sm" type="button" style="margin-left:auto;">Xóa vùng chọn</button>
+              </div>
+
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px;">
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+                  <span>Độ mờ (Opacity): <strong id="liveFxLayerOpacityVal" style="color:var(--via-accent)">100%</strong></span>
+                  <input id="liveFxLayerOpacity" type="range" min="0" max="100" step="5" value="100" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+                  <span>Tốc độ riêng của lớp: <strong id="liveFxLayerSpeedVal" style="color:var(--via-accent)">1.0x</strong></span>
+                  <input id="liveFxLayerSpeed" type="range" min="0.2" max="3.0" step="0.1" value="1.0" />
+                </label>
+              </div>
+
+              <div class="rgb-row" style="padding-top:2px;">
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px;">
+                  <input id="liveFxLayerCustomColor" type="checkbox" />
+                  <span>Dùng màu riêng cho lớp</span>
+                </label>
+                <label class="muted" style="font-size:12px;">Màu chính <input id="liveFxLayerColorA" type="color" value="#00e5ff" /></label>
+                <label class="muted" style="font-size:12px;">Màu phụ <input id="liveFxLayerColorB" type="color" value="#7800ff" /></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="liveFxBrightnessLabel">Độ sáng tổng Live FX:</span> <strong id="liveFxBrightnessVal" style="color:var(--via-accent)">100%</strong></label>
+            <input id="liveFxBrightness" type="range" min="10" max="100" step="5" value="100" data-ideal="100" data-ideal-label="100%" />
           </div>
 
           <div class="setting-row">
@@ -595,17 +668,40 @@
                 <input id="screenFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none;" />
                 <button id="btnScreenPickFile" class="btn btn-teal btn-sm" data-i18n="screenPickBtn">📁 Chọn Ảnh / GIF...</button>
                 <button id="btnScreenGenDemoGif" class="btn btn-sm" data-i18n="screenDemoGifBtn">✨ Tạo GIF mẫu (24 frames)</button>
+                <button id="btnScreenLoadCached" class="btn btn-sm" type="button" title="Tải lại ảnh/GIF đã nạp thành công gần nhất lên F75">📥 Tải ảnh đã nạp gần nhất</button>
                 <span id="screenFileName" class="muted" style="font-size:12px;" data-i18n="screenNoFile">Chưa chọn tệp nào</span>
               </div>
 
               <div class="rgb-row">
                 <label class="muted" style="font-size:12px;" data-i18n="screenFitLabel">Kiểu hiển thị:</label>
                 <select id="screenFitMode">
-                  <option value="cover" data-i18n="screenFitCover">Lấp đầy khung (Crop / Cover)</option>
+                  <option value="cover" data-i18n="screenFitCover">Lấp đầy khung (Cover)</option>
                   <option value="contain" data-i18n="screenFitContain">Vừa toàn bộ ảnh (Fit / Contain)</option>
+                  <option value="custom">Cắt tùy chỉnh (Custom Crop / Zoom)</option>
                 </select>
                 <label class="muted" style="font-size:12px;" data-i18n="screenBgLabel">Nền:</label>
                 <input id="screenBgColor" type="color" value="#000000" />
+              </div>
+
+              <div id="screenCropControls" class="setting-row" style="display:none; flex-direction:column; gap:6px; padding:8px 10px; border:1px dashed var(--via-border); border-radius:8px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <span style="font-size:12px; color:var(--via-teal); font-weight:600;">✂️ Kéo trực tiếp hoặc cuộn chuột trên khung Preview 128×128 để căn vùng cắt</span>
+                  <button id="btnScreenResetCrop" class="btn btn-sm" type="button">↺ Đặt lại</button>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px;">
+                  <label style="display:flex; flex-direction:column; gap:3px; font-size:11.5px;">
+                    <span>Thu phóng (Zoom): <strong id="screenCropZoomVal" style="color:var(--via-accent)">100%</strong></span>
+                    <input id="screenCropZoom" type="range" min="100" max="350" step="5" value="100" />
+                  </label>
+                  <label style="display:flex; flex-direction:column; gap:3px; font-size:11.5px;">
+                    <span>Dịch ngang (X): <strong id="screenCropXVal" style="color:var(--via-accent)">0%</strong></span>
+                    <input id="screenCropX" type="range" min="-100" max="100" step="1" value="0" />
+                  </label>
+                  <label style="display:flex; flex-direction:column; gap:3px; font-size:11.5px;">
+                    <span>Dịch dọc (Y): <strong id="screenCropYVal" style="color:var(--via-accent)">0%</strong></span>
+                    <input id="screenCropY" type="range" min="-100" max="100" step="1" value="0" />
+                  </label>
+                </div>
               </div>
 
               <div class="setting-row" style="padding:6px 10px;">
@@ -760,9 +856,9 @@
           </div>
 
           <div class="card">
-            <h3 data-i18n="sysFnGuideTitle">Hướng dẫn tổ hợp phím Fn cứng (Mặc định firmware NT75)</h3>
+            <h3 id="sysFnGuideTitleEl" data-i18n="sysFnGuideTitle">Hướng dẫn tổ hợp phím Fn cứng (Mặc định firmware NT75)</h3>
             <p class="muted" data-i18n="sysFnGuideDesc">Các tính năng dưới đây được điều khiển trực tiếp bởi chip bằng phím Fn cứng (không cần chỉnh qua phần mềm):</p>
-            <div class="fn-guide-grid">
+            <div id="fnGuideGridNt75" class="fn-guide-grid">
               <div class="fn-guide-item"><kbd>Fn + Win</kbd><span data-i18n="fnGuideWin">Khóa / Mở khóa phím Windows (WinLock)</span></div>
               <div class="fn-guide-item"><kbd>Fn + W</kbd><span data-i18n="fnGuideWasd">Đảo cụm W/A/S/D ↔ 4 phím mũi tên</span></div>
               <div class="fn-guide-item"><kbd>Fn + \</kbd><span data-i18n="fnGuideEffect">Đổi hiệu ứng đèn nền RGB</span></div>
@@ -773,6 +869,16 @@
               <div class="fn-guide-item"><kbd>Fn + ← / →</kbd><span data-i18n="fnGuideSpeed">Giảm / Tăng tốc độ hiệu ứng đèn</span></div>
               <div class="fn-guide-item"><kbd data-i18n="fnGuideKnobKey">Nhấn giữ Knob (3s)</kbd><span data-i18n="fnGuideKnob">Chờ đèn phím Win nhấp nháy để đổi chế độ Núm xoay: Âm lượng ↔ Tăng/giảm độ sáng LED</span></div>
               <div class="fn-guide-item"><kbd data-i18n="fnGuideResetKey">Fn + Esc (giữ 3s)</kbd><span data-i18n="fnGuideReset">Khôi phục mặc định phần cứng</span></div>
+            </div>
+            <div id="fnGuideGridF75" class="fn-guide-grid" style="display:none;">
+              <div class="fn-guide-item"><kbd>Fn + Win</kbd><span>Khóa / Mở khóa phím Windows (WinLock)</span></div>
+              <div class="fn-guide-item"><kbd>Fn + \</kbd><span>Đổi hiệu ứng đèn nền RGB</span></div>
+              <div class="fn-guide-item"><kbd>Fn + ↑ / ↓</kbd><span>Tăng / Giảm độ sáng đèn nền</span></div>
+              <div class="fn-guide-item"><kbd>Fn + ←</kbd><span>Đổi hướng chuyển động của hiệu ứng (Trái → Phải / Phải → Trái)</span></div>
+              <div class="fn-guide-item"><kbd>Fn + →</kbd><span>Chuyển màu đèn nền (Đơn sắc ↔ Đa sắc RGB)</span></div>
+              <div class="fn-guide-item"><kbd>Fn + Del</kbd><span>Chuyển màu đèn nền (tương tự Fn + →)</span></div>
+              <div class="fn-guide-item"><kbd>Núm xoay (Knob)</kbd><span>Xoay / Nhấn để điều khiển và chuyển menu trên màn hình TFT 128×128</span></div>
+              <div class="fn-guide-item"><kbd>Fn + Esc (giữ 3s)</kbd><span>Khôi phục mặc định phần cứng</span></div>
             </div>
           </div>
         </div>

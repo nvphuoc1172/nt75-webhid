@@ -29,6 +29,20 @@ import {
 import { NT75Device } from "./protocol.js";
 import { MusicLedEngine, MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
 import { LiveFxEngine, LIVE_FX_EFFECTS } from "./live_fx.js";
+import {
+  SlideStudioEngine,
+  SLIDE_TRANSITIONS,
+  SLIDE_EFFECTS,
+  SLIDE_MASKS,
+  SLIDE_TEMPLATES,
+  createBlankSlide,
+  createSlideTemplate,
+  makeSolidSlideColors,
+  makeMaskSlideColors,
+  cloneSlideColors,
+  sanitizeSlide,
+  resolveSlideKeyColor,
+} from "./slide_studio.js";
 
 const DOM_CODE_TO_HID = {
   KeyA: 0x04, KeyB: 0x05, KeyC: 0x06, KeyD: 0x07, KeyE: 0x08, KeyF: 0x09,
@@ -164,10 +178,45 @@ const state = {
 const $ = (id) => document.getElementById(id);
 const musicEngine = new MusicLedEngine();
 const liveFxEngine = new LiveFxEngine();
+const slideEngine = new SlideStudioEngine();
 const keycapVisuals = new Map();
 let musicHwReady = false;
 let liveFxHwReady = false;
-const isLiveRgbActive = () => musicEngine.running || liveFxEngine.running;
+let slideHwReady = false;
+let selectedSlideIdx = 0;
+let slideBrushRgb = { r: 255, g: 42, b: 109 };
+const slideRecentColors = ["#ff2a6d", "#00e5ff", "#ffd400", "#6e6bff", "#00ff64", "#ffffff"];
+
+function recordSlideRecentColor(hex) {
+  const norm = String(hex || "").toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(norm) || norm === "#000000") return;
+  const idx = slideRecentColors.indexOf(norm);
+  if (idx !== -1) slideRecentColors.splice(idx, 1);
+  slideRecentColors.unshift(norm);
+  if (slideRecentColors.length > 8) slideRecentColors.length = 8;
+  renderSlideRecentColors();
+}
+
+function renderSlideRecentColors() {
+  const box = $("slideRecentColors");
+  if (!box) return;
+  box.innerHTML = "";
+  const curHex = rgbToHex(slideBrushRgb.r, slideBrushRgb.g, slideBrushRgb.b).toLowerCase();
+  for (const hex of slideRecentColors) {
+    const sw = document.createElement("button");
+    sw.className = "swatch" + (hex === curHex ? " active" : "");
+    sw.style.background = hex;
+    sw.title = hex.toUpperCase();
+    sw.addEventListener("click", () => {
+      slideBrushRgb = hexToRgbObj(hex);
+      if ($("slideBrushColor")) $("slideBrushColor").value = hex;
+      renderSlideRecentColors();
+    });
+    box.appendChild(sw);
+  }
+}
+const isLiveRgbActive = () => musicEngine.running || liveFxEngine.running || slideEngine.running;
+const isSlidePainterActive = () => state.activeTab === "backlight" && state.lightSubTab === "slides" && !slideEngine.running;
 
 const hidLogEl = $("hidLog");
 const dev = new NT75Device((entry) => {
@@ -493,6 +542,15 @@ function showLayerOsd(layerIdx, forcePreview = false) {
 window.addEventListener("pointerup", () => { perKeyBrushDragging = false; });
 window.addEventListener("pointercancel", () => { perKeyBrushDragging = false; });
 
+function paintSlideSlot(uiIndex, erase = false) {
+  const cur = slideEngine.slides[selectedSlideIdx];
+  if (!cur) return;
+  cur.colors[uiIndex] = erase ? { r: 0, g: 0, b: 0 } : { ...slideBrushRgb };
+  if (!erase) recordSlideRecentColor(rgbToHex(slideBrushRgb.r, slideBrushRgb.g, slideBrushRgb.b));
+  syncFxPreviewConfig(false);
+  if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+}
+
 function paintPerKeySlot(uiIndex, erase = false) {
   state.perKeyColors[uiIndex] = erase
     ? { r: 0, g: 0, b: 0 }
@@ -652,7 +710,12 @@ function renderKeyboard() {
     }
 
     el.addEventListener("pointerdown", (e) => {
-      if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+      if (isSlidePainterActive()) {
+        perKeyBrushDragging = true;
+        perKeyBrushErase = e.button === 2;
+        paintSlideSlot(k.uiIndex, perKeyBrushErase);
+        e.preventDefault();
+      } else if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         perKeyBrushDragging = true;
         perKeyBrushErase = e.button === 2;
         paintPerKeySlot(k.uiIndex, perKeyBrushErase);
@@ -661,13 +724,16 @@ function renderKeyboard() {
     });
 
     el.addEventListener("pointerenter", () => {
-      if (perKeyBrushDragging && state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+      if (!perKeyBrushDragging) return;
+      if (isSlidePainterActive()) {
+        paintSlideSlot(k.uiIndex, perKeyBrushErase);
+      } else if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         paintPerKeySlot(k.uiIndex, perKeyBrushErase);
       }
     });
 
     el.addEventListener("contextmenu", (e) => {
-      if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
+      if (isSlidePainterActive() || (state.activeTab === "backlight" && state.config.ledModeHw === 20)) {
         e.preventDefault();
       }
     });
@@ -677,6 +743,10 @@ function renderKeyboard() {
         triggerRgbReactivePulse(k.uiIndex);
       }
       if (state.activeTab === "tester") return;
+      if (isSlidePainterActive()) {
+        paintSlideSlot(k.uiIndex, false);
+        return;
+      }
       if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         paintPerKeySlot(k.uiIndex, false);
       } else {
@@ -892,7 +962,9 @@ function renderRgbPreviewFrame(nowMs) {
   const dir = c.direction === 1 ? -1 : 1;
   const t = (nowMs / 1000) * speedMul;
   const useMulti = Boolean(c.multiColor) || mode === 4 || mode === 18;
-  const isPerKeyPainter = state.activeTab === "backlight" && mode === 20;
+  const isSlideEditing = isSlidePainterActive();
+  const activeSlide = isSlideEditing ? slideEngine.slides[selectedSlideIdx] : null;
+  const isPerKeyPainter = isSlideEditing || (state.activeTab === "backlight" && mode === 20);
 
   // Periodic gentle demo pulse for modes 8 (Ripples) & 9 (Traverse);
   // Mode 7 (Reaction) reacts directly to real typing on the keyboard!
@@ -938,7 +1010,11 @@ function renderRgbPreviewFrame(nowMs) {
     let r = 0, g = 0, b = 0;
     let intensity = 1;
 
-    if (brightScale === 0) {
+    if (isSlideEditing && activeSlide) {
+      const sc = resolveSlideKeyColor(activeSlide, uiIdx);
+      r = sc.r; g = sc.g; b = sc.b;
+      intensity = (r + g + b) > 6 ? 1 : 0;
+    } else if (brightScale === 0) {
       intensity = 0;
     } else if (mode === 20) {
       const pc = state.perKeyColors[uiIdx] || { r: 0, g: 0, b: 0 };
@@ -2129,6 +2205,7 @@ function renderMusicControls() {
 
   updateMusicStatusUI();
   renderLiveFxControls();
+  renderSlideStudioControls();
 }
 
 function loadLiveFxSettings() {
@@ -2232,6 +2309,368 @@ function updateLiveFxStatusUI() {
   if (stopBtn) stopBtn.style.display = liveFxEngine.running ? "inline-flex" : "none";
 }
 
+function loadSlideStudioSettings() {
+  try {
+    const raw = localStorage.getItem("nt75_slide_studio");
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved && Array.isArray(saved.slides) && saved.slides.length > 0) {
+      slideEngine.slides = saved.slides.slice(0, 32).map((s, idx) => sanitizeSlide(s, `Slide ${idx + 1}`));
+      selectedSlideIdx = 0;
+    }
+    if (saved && Number.isFinite(saved.brightness)) {
+      slideEngine.brightness = Math.max(0.1, Math.min(1.0, Number(saved.brightness)));
+    }
+    if (saved && Number.isFinite(saved.targetFps)) {
+      slideEngine.setTargetFps(Number(saved.targetFps));
+    }
+  } catch (_) {}
+}
+
+function saveSlideStudioSettings() {
+  const payload = {
+    version: 1,
+    brightness: Number(slideEngine.brightness.toFixed(2)),
+    targetFps: slideEngine.targetFps,
+    slides: slideEngine.slides,
+  };
+  try {
+    localStorage.setItem("nt75_slide_studio", JSON.stringify(payload));
+    showToast(t("msgSlidesSaved"));
+  } catch (_) {
+    showToast(t("msgLiveFxSaveFailed"), true);
+  }
+}
+
+function updateSlideStatusUI() {
+  const badge = $("slideStatusBadge");
+  const txt = $("slideStatusText");
+  const playBtn = $("btnSlidePlay");
+  const stopFullBtn = $("btnSlideStopFull");
+  const prevOneBtn = $("btnSlidePreviewOne");
+  const stopOneBtn = $("btnSlideStopOne");
+  if (!badge || !txt) return;
+  badge.classList.toggle("connected", slideEngine.running);
+  if (!slideEngine.running) {
+    txt.textContent = t("musicStatusIdle");
+  } else if (!dev.connected || dev.demoMode) {
+    txt.textContent = slideEngine.singleSlideMode
+      ? `${t("slidesStatusPreviewOne")} #${slideEngine.playIndex + 1}`
+      : t("musicStatusScreenOnly");
+  } else if (dev._liveLastError) {
+    txt.textContent = `CMD 0x12: ${dev._liveLastError}`;
+  } else {
+    txt.textContent = slideEngine.singleSlideMode
+      ? `${t("slidesStatusPreviewOne")} #${slideEngine.playIndex + 1}`
+      : t("slidesStatusRunning");
+  }
+  const isFullRunning = slideEngine.running && !slideEngine.singleSlideMode;
+  const isOneRunning = slideEngine.running && slideEngine.singleSlideMode;
+  if (playBtn) playBtn.style.display = isFullRunning ? "none" : "inline-flex";
+  if (stopFullBtn) stopFullBtn.style.display = isFullRunning ? "inline-flex" : "none";
+  if (prevOneBtn) prevOneBtn.style.display = isOneRunning ? "none" : "inline-flex";
+  if (stopOneBtn) stopOneBtn.style.display = isOneRunning ? "inline-flex" : "none";
+}
+
+function startInlineSlideRename(idx) {
+  const strip = $("slideListStrip");
+  const sl = slideEngine.slides[idx];
+  if (!strip || !sl) return;
+  const btn = strip.querySelector(`[data-slide-idx="${idx}"]`);
+  if (!btn) return;
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.value = sl.name;
+  inp.maxLength = 30;
+  inp.style.cssText = "width:136px; padding:2px 6px; font-size:12px; border-radius:6px; border:1px solid var(--via-accent); background:var(--panel-2); color:var(--text);";
+  let done = false;
+  const commit = (save) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const nextName = inp.value.trim().slice(0, 30);
+      if (nextName) sl.name = nextName;
+    }
+    renderSlideListStrip();
+  };
+  inp.addEventListener("keydown", (ke) => {
+    if (ke.key === "Enter") { ke.preventDefault(); commit(true); }
+    else if (ke.key === "Escape") { ke.preventDefault(); commit(false); }
+  });
+  inp.addEventListener("blur", () => commit(true));
+  btn.replaceWith(inp);
+  inp.focus();
+  inp.select();
+}
+
+function syncSlideStripHighlight() {
+  const strip = $("slideListStrip");
+  if (!strip) return;
+  strip.querySelectorAll("[data-slide-idx]").forEach((btn) => {
+    const idx = Number(btn.dataset.slideIdx);
+    const sl = slideEngine.slides[idx];
+    const isPlayingThis = slideEngine.running && slideEngine.playIndex === idx;
+    const isSelected = idx === selectedSlideIdx;
+    btn.classList.toggle("active", isSelected || isPlayingThis);
+    if (sl) btn.textContent = isPlayingThis ? `▶ ${sl.name}` : sl.name;
+  });
+}
+
+function renderSlideListStrip() {
+  const strip = $("slideListStrip");
+  if (!strip) return;
+  strip.innerHTML = "";
+  slideEngine.slides.forEach((sl, idx) => {
+    const btn = document.createElement("button");
+    const isPlayingThis = slideEngine.running && slideEngine.playIndex === idx;
+    const isSelected = idx === selectedSlideIdx;
+    btn.className = "chip" + (isSelected || isPlayingThis ? " active" : "");
+    btn.dataset.slideIdx = String(idx);
+    btn.textContent = isPlayingThis ? `▶ ${sl.name}` : sl.name;
+    btn.addEventListener("click", () => {
+      selectedSlideIdx = idx;
+      if (slideEngine.running && slideEngine.singleSlideMode) {
+        slideEngine.playIndex = idx;
+        slideEngine.slideElapsedMs = 0;
+        updateSlideStatusUI();
+      }
+      syncSelectedSlideEditor();
+      syncSlideStripHighlight();
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+    strip.appendChild(btn);
+  });
+}
+
+// Shared mini keyboard preview engines (Card 1: In-Slide Effect Preview; Card 2: Transition Preview)
+const fxPreviewEngine = new SlideStudioEngine();
+const transPreviewEngine = new SlideStudioEngine();
+let transPreviewRafId = null;
+let transPreviewLastDrawMs = 0;
+
+function syncFxPreviewConfig(resetTime = false) {
+  const sl = slideEngine.slides[selectedSlideIdx];
+  if (!sl) return;
+  // Use the selected slide's painted colors; if completely empty, preview on a soft sample fill so effects remain visible
+  let hasLit = false;
+  for (const k of NT75_LAYOUT) {
+    const c = resolveSlideKeyColor(sl, k.uiIndex);
+    if (c.r + c.g + c.b > 12) { hasLit = true; break; }
+  }
+  const previewColors = hasLit ? cloneSlideColors(sl.colors) : makeSolidSlideColors({ r: 190, g: 225, b: 245 });
+  fxPreviewEngine.slides = [
+    {
+      name: "FxPreview",
+      colors: previewColors,
+      bgOff: hasLit ? sl.bgOff : true,
+      bgColor: sl.bgColor || "#000000",
+      transition: "cut",
+      transitionMs: 0,
+      holdMs: Math.max(800, Math.min(5000, Number(sl.holdMs) || 2000)),
+      useEdgeColor: false,
+      edgeColor: "#000000",
+      effect: sl.effect || "none",
+      effectColor: sl.effectColor || "#ff2a6d",
+    },
+  ];
+  if (resetTime) {
+    fxPreviewEngine.playIndex = 0;
+    fxPreviewEngine.slideElapsedMs = 0;
+    fxPreviewEngine.lastStepMs = performance.now();
+  }
+}
+
+function syncTransPreviewConfig(resetTime = false) {
+  const sl = slideEngine.slides[selectedSlideIdx];
+  const tr = (sl && sl.transition) || "fade";
+  const trMs = sl ? Math.max(0, Math.min(4000, Number(sl.transitionMs) || 0)) : 1000;
+  const useEdge = Boolean(sl && sl.useEdgeColor);
+  const edgeColor = (sl && sl.edgeColor) || "#ffd400";
+  transPreviewEngine.slides = [
+    {
+      name: "Off",
+      colors: makeSolidSlideColors({ r: 0, g: 0, b: 0 }),
+      bgOff: true,
+      bgColor: "#000000",
+      transition: "cut",
+      transitionMs: 0,
+      holdMs: 550,
+      useEdgeColor: false,
+      edgeColor: "#000000",
+      effect: "none",
+      effectColor: "#000000",
+    },
+    {
+      name: "RedSolid",
+      colors: makeSolidSlideColors({ r: 255, g: 24, b: 56 }),
+      bgOff: true,
+      bgColor: "#000000",
+      transition: tr,
+      transitionMs: tr === "cut" ? 0 : Math.max(250, trMs),
+      holdMs: 1200,
+      useEdgeColor: useEdge,
+      edgeColor,
+      effect: "none",
+      effectColor: "#ff1838",
+    },
+  ];
+  if (resetTime) {
+    transPreviewEngine.playIndex = 1;
+    transPreviewEngine.slideElapsedMs = 0;
+    transPreviewEngine.lastStepMs = performance.now();
+  }
+}
+
+function drawMiniKeyboardPreview(canvasId, engine, nowMs) {
+  const canvas = $(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = "#0d0e14";
+  ctx.fillRect(0, 0, w, h);
+
+  engine._advance(nowMs);
+  const colors = engine.computeFrame();
+  const padX = 8;
+  const padY = 8;
+  const unitX = (w - padX * 2) / 16.25;
+  const unitY = (h - padY * 2) / 6;
+
+  for (const k of NT75_LAYOUT) {
+    const c = colors[k.uiIndex] || { r: 0, g: 0, b: 0 };
+    const x = padX + k.x * unitX;
+    const y = padY + k.row * unitY;
+    const kw = Math.max(4, k.w * unitX - 2.2);
+    const kh = Math.max(4, unitY - 2.4);
+    const lit = c.r + c.g + c.b > 10;
+    ctx.fillStyle = lit ? `rgb(${c.r},${c.g},${c.b})` : "#1c1f2b";
+    ctx.fillRect(x, y, kw, kh);
+  }
+}
+
+function ensureTransPreviewLoop() {
+  if (transPreviewRafId !== null) return;
+  syncFxPreviewConfig(true);
+  syncTransPreviewConfig(true);
+  const tick = (nowMs) => {
+    transPreviewRafId = requestAnimationFrame(tick);
+    if (document.hidden || state.activeTab !== "backlight" || state.lightSubTab !== "slides") {
+      fxPreviewEngine.lastStepMs = nowMs;
+      transPreviewEngine.lastStepMs = nowMs;
+      return;
+    }
+    if (nowMs - transPreviewLastDrawMs < 48) return; // ~20 FPS lightweight preview
+    transPreviewLastDrawMs = nowMs;
+    drawMiniKeyboardPreview("slideFxPreviewCanvas", fxPreviewEngine, nowMs);
+    drawMiniKeyboardPreview("slideTransPreviewCanvas", transPreviewEngine, nowMs);
+  };
+  transPreviewRafId = requestAnimationFrame(tick);
+}
+
+function syncSelectedSlideEditor() {
+  if (!slideEngine.slides.length) {
+    slideEngine.slides = [createBlankSlide("Slide 1")];
+    selectedSlideIdx = 0;
+  }
+  selectedSlideIdx = Math.max(0, Math.min(slideEngine.slides.length - 1, selectedSlideIdx));
+  const sl = slideEngine.slides[selectedSlideIdx];
+  const curTr = sl.transition || "fade";
+  const curFx = sl.effect || "none";
+  if ($("slideTransChips")) {
+    $("slideTransChips").querySelectorAll(".chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.transId === curTr);
+    });
+  }
+  if ($("slideFxChips")) {
+    $("slideFxChips").querySelectorAll(".chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.fxId === curFx);
+    });
+  }
+  if ($("slideTransMs")) $("slideTransMs").value = String(sl.transitionMs ?? 1000);
+  if ($("slideBgOff")) $("slideBgOff").checked = sl.bgOff === undefined ? true : Boolean(sl.bgOff);
+  if ($("slideBgColor")) $("slideBgColor").value = sl.bgColor || "#000000";
+  if ($("slideUseEdge")) $("slideUseEdge").checked = Boolean(sl.useEdgeColor);
+  if ($("slideEdgeColor")) $("slideEdgeColor").value = sl.edgeColor || "#ffd400";
+  if ($("slideHoldMs")) $("slideHoldMs").value = String(sl.holdMs ?? 1500);
+  if ($("slideFxColor")) $("slideFxColor").value = sl.effectColor || "#ff2a6d";
+  if ($("slideBrightness")) {
+    const pct = Math.round(slideEngine.brightness * 100);
+    $("slideBrightness").value = String(pct);
+    if ($("slideBrightnessVal")) $("slideBrightnessVal").textContent = `${pct}%`;
+  }
+  if ($("slideFpsSelect")) $("slideFpsSelect").value = String(slideEngine.targetFps);
+  syncFxPreviewConfig(false);
+  syncTransPreviewConfig(false);
+}
+
+let activeSlideTemplateId = "lovestory";
+function renderSlideStudioControls() {
+  const tplGrid = $("slideTemplateGrid");
+  if (tplGrid) {
+    tplGrid.innerHTML = "";
+    for (const tpl of SLIDE_TEMPLATES) {
+      const btn = document.createElement("button");
+      btn.className = "chip" + (activeSlideTemplateId === tpl.id ? " active" : "");
+      btn.textContent = tpl[state.lang] || tpl.en;
+      btn.addEventListener("click", () => {
+        activeSlideTemplateId = tpl.id;
+        slideEngine.slides = createSlideTemplate(tpl.id);
+        selectedSlideIdx = 0;
+        slideEngine.playIndex = 0;
+        slideEngine.slideElapsedMs = 0;
+        renderSlideStudioControls();
+        if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+        showToast(t("msgSlidesPresetLoaded"));
+      });
+      tplGrid.appendChild(btn);
+    }
+  }
+
+  const trBox = $("slideTransChips");
+  if (trBox) {
+    trBox.innerHTML = "";
+    for (const tr of SLIDE_TRANSITIONS) {
+      const btn = document.createElement("button");
+      btn.className = "chip";
+      btn.dataset.transId = tr.id;
+      btn.textContent = tr[state.lang] || tr.en;
+      btn.addEventListener("click", () => {
+        if (slideEngine.slides[selectedSlideIdx]) {
+          slideEngine.slides[selectedSlideIdx].transition = tr.id;
+          syncSelectedSlideEditor();
+          syncTransPreviewConfig(true);
+        }
+      });
+      trBox.appendChild(btn);
+    }
+  }
+
+  const fxBox = $("slideFxChips");
+  if (fxBox) {
+    fxBox.innerHTML = "";
+    for (const fx of SLIDE_EFFECTS) {
+      const btn = document.createElement("button");
+      btn.className = "chip";
+      btn.dataset.fxId = fx.id;
+      btn.textContent = fx[state.lang] || fx.en;
+      btn.addEventListener("click", () => {
+        if (slideEngine.slides[selectedSlideIdx]) {
+          slideEngine.slides[selectedSlideIdx].effect = fx.id;
+          syncSelectedSlideEditor();
+          syncFxPreviewConfig(true);
+        }
+      });
+      fxBox.appendChild(btn);
+    }
+  }
+
+  renderSlideRecentColors();
+  renderSlideListStrip();
+  syncSelectedSlideEditor();
+  updateSlideStatusUI();
+}
+
 function updateMusicStatusUI() {
   const badge = $("musicStatusBadge");
   const txt = $("musicStatusText");
@@ -2317,6 +2756,7 @@ function applyLiveMusicColorsToDom(colors) {
 
 async function startMusicMode(source) {
   if (liveFxEngine.running) await stopLiveFxMode(false);
+  if (slideEngine.running) await stopSlideStudioMode(false);
   musicHwReady = false;
   try {
     if (state.config.ledModeHw !== 29) {
@@ -2383,6 +2823,7 @@ async function stopMusicMode(restoreHw = true) {
 
 async function startLiveFxMode() {
   if (musicEngine.running) await stopMusicMode(false);
+  if (slideEngine.running) await stopSlideStudioMode(false);
   liveFxHwReady = false;
   try {
     if (dev.connected) {
@@ -2426,6 +2867,61 @@ async function stopLiveFxMode(showNotice = true) {
 
   renderKeyboard();
   if (wasRunning && showNotice) showToast(t("msgLiveFxStopped"));
+}
+
+async function startSlideStudioMode(singleSlide = false) {
+  if (musicEngine.running) await stopMusicMode(false);
+  if (liveFxEngine.running) await stopLiveFxMode(false);
+  slideHwReady = false;
+  try {
+    if (dev.connected) {
+      await dev.enterMusicMode();
+      slideHwReady = true;
+    }
+
+    slideEngine.start({
+      startIndex: singleSlide ? selectedSlideIdx : 0,
+      singleSlide,
+      onSlideChange: () => {
+        renderSlideListStrip();
+      },
+      onFrame: (colors, shouldSendHw, isHidden) => {
+        if (!isHidden) {
+          applyLiveMusicColorsToDom(colors);
+        }
+        if (shouldSendHw && slideHwReady && dev.connected) {
+          dev.writeLiveRgbFrame(colors);
+        }
+      },
+    });
+
+    updateSlideStatusUI();
+    renderSlideListStrip();
+    showToast(t(singleSlide ? "msgSlidesPreviewOneStarted" : "msgSlidesStarted"));
+  } catch (err) {
+    slideHwReady = false;
+    slideEngine.stop();
+    updateSlideStatusUI();
+    showToast(err.message, true);
+  }
+}
+
+async function stopSlideStudioMode(showNotice = true) {
+  const wasRunning = slideEngine.running;
+  const wasLive = wasRunning || slideHwReady;
+  slideHwReady = false;
+  slideEngine.stop();
+  updateSlideStatusUI();
+  renderSlideListStrip();
+
+  if (wasLive && dev.connected) {
+    try {
+      await dev.exitMusicMode();
+    } catch (_) {}
+  }
+
+  renderKeyboard();
+  if (wasRunning && showNotice) showToast(t("msgSlidesStopped"));
 }
 
 /* ==================== MATRIX INSPECTOR ==================== */
@@ -2748,11 +3244,16 @@ function switchLightSubTab(sub) {
   $("light-pane-sideled").style.display = sub === "sideled" ? "flex" : "none";
   $("light-pane-music").style.display = sub === "music" ? "flex" : "none";
   if ($("light-pane-livefx")) $("light-pane-livefx").style.display = sub === "livefx" ? "flex" : "none";
+  if ($("light-pane-slides")) $("light-pane-slides").style.display = sub === "slides" ? "flex" : "none";
   if (sub === "perkey") {
     state.config.ledModeHw = 20;
     syncConfigControls();
   } else if (sub === "sideled") {
     syncSideLedControls();
+  } else if (sub === "slides") {
+    renderSlideListStrip();
+    syncSelectedSlideEditor();
+    ensureTransPreviewLoop();
   }
   if (!isLiveRgbActive()) renderKeyboard();
 }
@@ -2803,6 +3304,7 @@ function wireEvents() {
   $("btnDisconnect").addEventListener("click", async () => {
     if (musicEngine.running) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
+    if (slideEngine.running) await stopSlideStudioMode(false);
     await dev.disconnect();
     updateConnectionUI();
   });
@@ -3063,14 +3565,17 @@ function wireEvents() {
     syncConfigControls();
     if (val === 29) {
       if (liveFxEngine.running) stopLiveFxMode(false);
+      if (slideEngine.running) stopSlideStudioMode(false);
       switchLightSubTab("music");
     } else if (val === 20) {
       if (musicEngine.running) stopMusicMode(false);
       if (liveFxEngine.running) stopLiveFxMode(false);
+      if (slideEngine.running) stopSlideStudioMode(false);
       switchLightSubTab("perkey");
     } else {
       if (musicEngine.running) stopMusicMode(false);
       if (liveFxEngine.running) stopLiveFxMode(false);
+      if (slideEngine.running) stopSlideStudioMode(false);
       renderKeyboard();
     }
   });
@@ -3215,6 +3720,7 @@ function wireEvents() {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running && state.config.ledModeHw !== 29) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
+    if (slideEngine.running) await stopSlideStudioMode(false);
     try {
       await dev.writeConfig(state.config);
       dirtyFlags.light = false;
@@ -3227,6 +3733,7 @@ function wireEvents() {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
+    if (slideEngine.running) await stopSlideStudioMode(false);
     try {
       state.config.ledModeHw = 20;
       syncConfigControls();
@@ -3256,6 +3763,7 @@ function wireEvents() {
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
+    if (slideEngine.running) await stopSlideStudioMode(false);
     try {
       await dev.writeSideLed(state.sideLed, state.profileIndex);
       dirtyFlags.sideLed = false;
@@ -3383,6 +3891,224 @@ function wireEvents() {
     });
   }
 
+  // Custom Slide Animation controls (CMD 0x12 RAM streaming)
+  if ($("btnSlidePlay")) $("btnSlidePlay").addEventListener("click", () => startSlideStudioMode(false));
+  if ($("btnSlideStopFull")) $("btnSlideStopFull").addEventListener("click", () => stopSlideStudioMode(true));
+  if ($("btnSlidePreviewOne")) $("btnSlidePreviewOne").addEventListener("click", () => startSlideStudioMode(true));
+  if ($("btnSlideStopOne")) $("btnSlideStopOne").addEventListener("click", () => stopSlideStudioMode(true));
+  if ($("btnSlideRename")) $("btnSlideRename").addEventListener("click", () => startInlineSlideRename(selectedSlideIdx));
+  if ($("btnSlideSaveApp")) $("btnSlideSaveApp").addEventListener("click", () => saveSlideStudioSettings());
+  if ($("btnSlideNewBlank")) {
+    $("btnSlideNewBlank").addEventListener("click", () => {
+      activeSlideTemplateId = "";
+      slideEngine.slides = [createBlankSlide("Slide 1")];
+      selectedSlideIdx = 0;
+      slideEngine.playIndex = 0;
+      slideEngine.slideElapsedMs = 0;
+      renderSlideStudioControls();
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+      showToast(t("msgSlidesBlankCreated"));
+    });
+  }
+  if ($("btnSlideExport")) {
+    $("btnSlideExport").addEventListener("click", () => {
+      const payload = { version: 1, brightness: slideEngine.brightness, targetFps: slideEngine.targetFps, slides: slideEngine.slides };
+      downloadTextFile("nt75_custom_slides.json", JSON.stringify(payload, null, 2), "application/json");
+      showToast(t("msgExported"));
+    });
+  }
+  if ($("btnSlideImport") && $("fileSlideImport")) {
+    $("btnSlideImport").addEventListener("click", () => $("fileSlideImport").click());
+    $("fileSlideImport").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!parsed || !Array.isArray(parsed.slides) || !parsed.slides.length) {
+          throw new Error("Tệp JSON không có danh sách slides hợp lệ.");
+        }
+        slideEngine.slides = parsed.slides.slice(0, 32).map((s, idx) => sanitizeSlide(s, `Slide ${idx + 1}`));
+        selectedSlideIdx = 0;
+        renderSlideListStrip();
+        syncSelectedSlideEditor();
+        if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+        showToast(t("msgSlidesImported"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      e.target.value = "";
+    });
+  }
+  if ($("btnSlideAdd")) {
+    $("btnSlideAdd").addEventListener("click", () => {
+      if (slideEngine.slides.length >= 32) return;
+      slideEngine.slides.push(createBlankSlide(`Slide ${slideEngine.slides.length + 1}`));
+      selectedSlideIdx = slideEngine.slides.length - 1;
+      renderSlideListStrip();
+      syncSelectedSlideEditor();
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+  }
+  if ($("btnSlideDup")) {
+    $("btnSlideDup").addEventListener("click", () => {
+      if (slideEngine.slides.length >= 32 || !slideEngine.slides[selectedSlideIdx]) return;
+      const src = slideEngine.slides[selectedSlideIdx];
+      const copy = { ...src, name: `${src.name} (Copy)`, colors: cloneSlideColors(src.colors) };
+      slideEngine.slides.splice(selectedSlideIdx + 1, 0, copy);
+      selectedSlideIdx++;
+      renderSlideListStrip();
+      syncSelectedSlideEditor();
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+  }
+  if ($("btnSlideMoveLeft")) {
+    $("btnSlideMoveLeft").addEventListener("click", () => {
+      if (selectedSlideIdx <= 0) return;
+      const arr = slideEngine.slides;
+      [arr[selectedSlideIdx - 1], arr[selectedSlideIdx]] = [arr[selectedSlideIdx], arr[selectedSlideIdx - 1]];
+      selectedSlideIdx--;
+      renderSlideListStrip();
+    });
+  }
+  if ($("btnSlideMoveRight")) {
+    $("btnSlideMoveRight").addEventListener("click", () => {
+      if (selectedSlideIdx >= slideEngine.slides.length - 1) return;
+      const arr = slideEngine.slides;
+      [arr[selectedSlideIdx + 1], arr[selectedSlideIdx]] = [arr[selectedSlideIdx], arr[selectedSlideIdx + 1]];
+      selectedSlideIdx++;
+      renderSlideListStrip();
+    });
+  }
+  if ($("btnSlideDelete")) {
+    $("btnSlideDelete").addEventListener("click", () => {
+      if (slideEngine.slides.length <= 1) return;
+      slideEngine.slides.splice(selectedSlideIdx, 1);
+      selectedSlideIdx = Math.max(0, selectedSlideIdx - 1);
+      renderSlideListStrip();
+      syncSelectedSlideEditor();
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+  }
+  if ($("slideBrushColor")) {
+    $("slideBrushColor").addEventListener("input", (e) => {
+      slideBrushRgb = hexToRgbObj(e.target.value);
+      recordSlideRecentColor(e.target.value);
+    });
+  }
+  if ($("btnSlideFillAll")) {
+    $("btnSlideFillAll").addEventListener("click", () => {
+      const sl = slideEngine.slides[selectedSlideIdx];
+      if (!sl) return;
+      sl.colors = makeSolidSlideColors(slideBrushRgb);
+      recordSlideRecentColor(rgbToHex(slideBrushRgb.r, slideBrushRgb.g, slideBrushRgb.b));
+      syncFxPreviewConfig(false);
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+  }
+  if ($("btnSlideClearAll")) {
+    $("btnSlideClearAll").addEventListener("click", () => {
+      const sl = slideEngine.slides[selectedSlideIdx];
+      if (!sl) return;
+      sl.colors = makeSolidSlideColors({ r: 0, g: 0, b: 0 });
+      syncFxPreviewConfig(false);
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+  }
+  document.querySelectorAll("[data-slide-mask]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sl = slideEngine.slides[selectedSlideIdx];
+      const mask = SLIDE_MASKS[btn.dataset.slideMask];
+      if (!sl || !mask) return;
+      sl.colors = makeMaskSlideColors(mask, slideBrushRgb);
+      recordSlideRecentColor(rgbToHex(slideBrushRgb.r, slideBrushRgb.g, slideBrushRgb.b));
+      syncFxPreviewConfig(false);
+      if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+    });
+  });
+  if ($("slideTransSelect")) {
+    $("slideTransSelect").addEventListener("change", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) slideEngine.slides[selectedSlideIdx].transition = e.target.value;
+    });
+  }
+  if ($("slideTransMs")) {
+    $("slideTransMs").addEventListener("input", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].transitionMs = Math.max(0, Math.min(10000, Number(e.target.value) || 0));
+        syncTransPreviewConfig(true);
+      }
+    });
+  }
+  if ($("slideBgOff")) {
+    $("slideBgOff").addEventListener("change", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].bgOff = e.target.checked;
+        if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+      }
+    });
+  }
+  if ($("slideBgColor")) {
+    $("slideBgColor").addEventListener("input", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].bgColor = e.target.value;
+        slideEngine.slides[selectedSlideIdx].bgOff = false;
+        if ($("slideBgOff")) $("slideBgOff").checked = false;
+        if (!isLiveRgbActive()) renderRgbPreviewFrame(performance.now());
+      }
+    });
+  }
+  if ($("slideUseEdge")) {
+    $("slideUseEdge").addEventListener("change", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].useEdgeColor = e.target.checked;
+        syncTransPreviewConfig(true);
+      }
+    });
+  }
+  if ($("slideEdgeColor")) {
+    $("slideEdgeColor").addEventListener("input", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].edgeColor = e.target.value;
+        slideEngine.slides[selectedSlideIdx].useEdgeColor = true;
+        if ($("slideUseEdge")) $("slideUseEdge").checked = true;
+        syncTransPreviewConfig(true);
+      }
+    });
+  }
+  if ($("slideFxSelect")) {
+    $("slideFxSelect").addEventListener("change", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) slideEngine.slides[selectedSlideIdx].effect = e.target.value;
+    });
+  }
+  if ($("slideHoldMs")) {
+    $("slideHoldMs").addEventListener("input", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].holdMs = Math.max(100, Math.min(20000, Number(e.target.value) || 1000));
+        syncFxPreviewConfig(false);
+      }
+    });
+  }
+  if ($("slideFxColor")) {
+    $("slideFxColor").addEventListener("input", (e) => {
+      if (slideEngine.slides[selectedSlideIdx]) {
+        slideEngine.slides[selectedSlideIdx].effectColor = e.target.value;
+        recordSlideRecentColor(e.target.value);
+        syncFxPreviewConfig(true);
+      }
+    });
+  }
+  if ($("slideBrightness")) {
+    $("slideBrightness").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      slideEngine.brightness = Math.max(0.1, Math.min(1.0, v / 100));
+      if ($("slideBrightnessVal")) $("slideBrightnessVal").textContent = `${v}%`;
+    });
+  }
+  if ($("slideFpsSelect")) {
+    $("slideFpsSelect").addEventListener("change", (e) => {
+      slideEngine.setTargetFps(Number(e.target.value));
+    });
+  }
+
   // Tester controls
   $("testerThreshold").addEventListener("input", (e) => {
     testerState.thresholdMs = Number(e.target.value);
@@ -3472,6 +4198,7 @@ function wireEvents() {
 
     if (musicEngine.running) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
+    if (slideEngine.running) await stopSlideStudioMode(false);
 
     try {
       if (hasKeymap) {
@@ -4112,6 +4839,7 @@ if ("hid" in navigator) {
     if (dev.device && e.device === dev.device) {
       if (musicEngine.running) await stopMusicMode(false);
       if (liveFxEngine.running) await stopLiveFxMode(false);
+      if (slideEngine.running) await stopSlideStudioMode(false);
       await dev.disconnect();
       updateConnectionUI();
     }
@@ -4310,6 +5038,7 @@ function initIdealSliderTicks() {
 // Bootstrap
 initDefaults();
 loadLiveFxSettings();
+loadSlideStudioSettings();
 applyCaseColor(state.caseColor);
 renderModifierChips();
 renderColorSwatches();
@@ -4325,5 +5054,6 @@ tryAutoConnectSavedHid(true);
 window.addEventListener("beforeunload", () => {
   if (musicEngine.running) musicEngine.stop();
   if (liveFxEngine.running) liveFxEngine.stop();
+  if (slideEngine.running) slideEngine.stop();
   if (dev.connected && !dev.demoMode) dev.disconnect();
 });

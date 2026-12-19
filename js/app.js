@@ -3006,6 +3006,10 @@ function updateSlideStatusUI() {
   badge.classList.toggle("connected", slideEngine.running);
   if (!slideEngine.running) {
     txt.textContent = t("musicStatusIdle");
+  } else if (f75Dev.connected) {
+    txt.textContent = slideEngine.singleSlideMode
+      ? `${t("slidesStatusPreviewOne")} #${slideEngine.playIndex + 1} -> F-englingdu F75 (RAM)`
+      : `Đang stream Slide Animation -> F-englingdu F75 (RAM)`;
   } else if (!dev.connected || dev.demoMode) {
     txt.textContent = slideEngine.singleSlideMode
       ? `${t("slidesStatusPreviewOne")} #${slideEngine.playIndex + 1}`
@@ -3560,8 +3564,12 @@ async function startSlideStudioMode(singleSlide = false) {
   if (musicEngine.running) await stopMusicMode(false);
   if (liveFxEngine.running) await stopLiveFxMode(false);
   slideHwReady = false;
+  slideEngine.setLayout(f75Dev.connected || state.deviceModel === "f75" ? F75_LAYOUT : NT75_LAYOUT);
   try {
-    if (dev.connected) {
+    if (f75Dev.connected) {
+      await f75Dev.enterLiveRgb();
+      slideHwReady = true;
+    } else if (dev.connected) {
       await dev.enterMusicMode();
       slideHwReady = true;
     }
@@ -3576,8 +3584,12 @@ async function startSlideStudioMode(singleSlide = false) {
         if (!isHidden) {
           applyLiveMusicColorsToDom(colors);
         }
-        if (shouldSendHw && slideHwReady && dev.connected) {
-          dev.writeLiveRgbFrame(colors);
+        if (shouldSendHw && slideHwReady) {
+          if (f75Dev.connected) {
+            f75Dev.sendLiveRgbFrame(colors);
+          } else if (dev.connected) {
+            dev.writeLiveRgbFrame(colors);
+          }
         }
       },
     });
@@ -3601,10 +3613,16 @@ async function stopSlideStudioMode(showNotice = true) {
   updateSlideStatusUI();
   renderSlideListStrip();
 
-  if (wasLive && dev.connected) {
-    try {
-      await dev.exitMusicMode();
-    } catch (_) {}
+  if (wasLive) {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.exitLiveRgb(state.config);
+      } catch (_) {}
+    } else if (dev.connected) {
+      try {
+        await dev.exitMusicMode();
+      } catch (_) {}
+    }
   }
 
   renderKeyboard();

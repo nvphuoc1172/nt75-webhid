@@ -8,6 +8,7 @@ import { NT75_LAYOUT } from "./layout.js";
 export const LIVE_FX_MAX_LAYERS = 8;
 
 export const LIVE_FX_EFFECTS = [
+  { id: "lovestory", vi: "Love Story (Xoắn ốc → ECG → Tim → LOVE)", en: "Love Story (Spiral → ECG → Heart → LOVE)" },
   { id: "matrix", vi: "Mưa Ma Trận (Matrix Rain)", en: "Matrix Rain" },
   { id: "fire", vi: "Lửa cháy bập bùng (Fire)", en: "Ember Fire" },
   { id: "aurora", vi: "Cực quang (Aurora Borealis)", en: "Aurora Borealis" },
@@ -115,6 +116,58 @@ export const LIVE_FX_PRESETS = {
   ],
 };
 
+// Love Story storyboard masks (verified on 82-key NT75 layout)
+const LS_ECG_FULL = new Set([63, 64, 65, 86, 45, 25, 46, 67, 88, 68, 69, 70, 71, 72, 73, 74, 75, 58]);
+const LS_ECG_LEFT = new Set([63, 64, 65, 86, 45, 25, 46, 67, 88, 68]);
+const LS_HEART_RIGHT = new Set([
+  29, 30, 32, 33,              // Row 1: 8, 9 (gap 0) -, =
+  49, 50, 51, 52, 53, 54,      // Row 2: U, I, O, P, [, ]
+  70, 71, 72, 73, 74,          // Row 3: J, K, L, ;, '
+  91, 92, 93, 94,              // Row 4: M, ,, ., /
+  110,                         // Row 5: Fn (bottom tip)
+]);
+const LS_LOVE_KEYS = new Set([
+  0, 21, 42, 63, 84, 85,                    // L
+  2, 3, 23, 25, 44, 46, 65, 67, 87, 88,     // O
+  5, 8, 26, 29, 47, 50, 68, 70, 90,         // V
+  10, 11, 12, 31, 52, 53, 54, 73, 94, 95,   // E
+]);
+
+function buildSpiralOrderMap(keys) {
+  // Peel rings clockwise from outside to center using (row, cx)
+  const remaining = new Map(keys.map((k) => [k.uiIndex, k]));
+  const order = new Map();
+  let idx = 0;
+  let top = 0, bottom = 5;
+  while (remaining.size > 0 && top <= bottom) {
+    // 1. Top row left -> right
+    const topKeys = [...remaining.values()].filter((k) => k.row === top).sort((a, b) => a.cx - b.cx);
+    for (const k of topKeys) { order.set(k.uiIndex, idx++); remaining.delete(k.uiIndex); }
+    top++;
+    if (remaining.size === 0) break;
+
+    // 2. Rightmost remaining key of each row top -> bottom
+    for (let r = top; r <= bottom; r++) {
+      const rowKeys = [...remaining.values()].filter((k) => k.row === r).sort((a, b) => b.cx - a.cx);
+      if (rowKeys.length) { order.set(rowKeys[0].uiIndex, idx++); remaining.delete(rowKeys[0].uiIndex); }
+    }
+    if (remaining.size === 0) break;
+
+    // 3. Bottom row right -> left
+    const botKeys = [...remaining.values()].filter((k) => k.row === bottom).sort((a, b) => b.cx - a.cx);
+    for (const k of botKeys) { order.set(k.uiIndex, idx++); remaining.delete(k.uiIndex); }
+    bottom--;
+    if (remaining.size === 0) break;
+
+    // 4. Leftmost remaining key of each row bottom -> top
+    for (let r = bottom; r >= top; r--) {
+      const rowKeys = [...remaining.values()].filter((k) => k.row === r).sort((a, b) => a.cx - b.cx);
+      if (rowKeys.length) { order.set(rowKeys[0].uiIndex, idx++); remaining.delete(rowKeys[0].uiIndex); }
+    }
+  }
+  return order;
+}
+
 function clamp255(v) {
   return v < 0 ? 0 : v > 255 ? 255 : v | 0;
 }
@@ -199,7 +252,6 @@ export class LiveFxEngine {
     this._matrixDrops = [];
     this._meteors = [];
     this._keyPulses = [];
-    this._keyByUi = new Map();
     this._fireNoise = new Float32Array(16 * 6);
     this._resetEffectState();
   }
@@ -222,6 +274,7 @@ export class LiveFxEngine {
       this._keyByUi.set(k.uiIndex, item);
       return item;
     });
+    this._spiralOrder = buildSpiralOrderMap(this.keys);
     this._lastSentRgb = new Uint8Array(this.keys.length * 3);
     this._hasLastSent = false;
   }
@@ -464,6 +517,92 @@ export class LiveFxEngine {
         }
       }
       return { r: clamp255(base.r * best), g: clamp255(base.g * best), b: clamp255(base.b * best), a: best };
+    }
+
+    if (effect === "lovestory") {
+      // 26.5s multi-scene storyboard: Spiral Fill -> Diagonal Sweeps -> ECG -> ECG+Heart -> 5-row LOVE
+      const cycle = t % 26.5;
+      const cOff = { r: 0, g: 0, b: 0 };
+      const cMint = { r: 210, g: 255, b: 235 };
+      const cPink = { r: 255, g: 32, b: 105 };
+      const cViolet = { r: 108, g: 98, b: 255 };
+      const cGold = { r: 255, g: 208, b: 0 };
+      const cCyan = { r: 0, g: 230, b: 255 };
+      const cHeart = { r: 255, g: 28, b: 78 };
+
+        let col = cOff;
+        const diagRL = (1 - k.nx) * 0.72 + k.ny * 0.28; // 0 (top-right) -> 1 (bottom-left)
+
+        if (cycle < 4.2) {
+          // Scene 1: Clockwise spiral inward fill
+          const progress = clamp01(cycle / 3.4) * this.keys.length;
+          const idx = this._spiralOrder.get(k.uiIndex) ?? 0;
+          if (idx <= progress) {
+            const headGlow = clamp01(1 - (progress - idx) / 4);
+            col = lerpRgb(cMint, { r: 255, g: 255, b: 255 }, headGlow * 0.5);
+          }
+        } else if (cycle < 6.2) {
+          // Scene 2a: Hot Pink diagonal sweep R -> L
+          const p = clamp01((cycle - 4.2) / 1.45);
+          const edge = p * 1.25 - diagRL;
+          col = edge > 0 ? lerpRgb(cMint, cPink, clamp01(edge * 4.5)) : cMint;
+        } else if (cycle < 8.2) {
+          // Scene 2b: Violet/Blue diagonal sweep R -> L
+          const p = clamp01((cycle - 6.2) / 1.45);
+          const edge = p * 1.25 - diagRL;
+          col = edge > 0 ? lerpRgb(cPink, cViolet, clamp01(edge * 4.5)) : cPink;
+        } else if (cycle < 10.0) {
+          // Scene 2c: Golden Yellow diagonal sweep R -> L
+          const p = clamp01((cycle - 8.2) / 1.35);
+          const edge = p * 1.25 - diagRL;
+          col = edge > 0 ? lerpRgb(cViolet, cGold, clamp01(edge * 4.5)) : cViolet;
+        } else if (cycle < 11.4) {
+          // Scene 2d: Bright Cyan diagonal sweep R -> L
+          const p = clamp01((cycle - 10.0) / 1.0);
+          const edge = p * 1.25 - diagRL;
+          col = edge > 0 ? lerpRgb(cGold, cCyan, clamp01(edge * 4.5)) : cGold;
+        } else if (cycle < 15.8) {
+          // Scene 3: Cyan ECG Heartbeat Monitor
+          const local = cycle - 11.4;
+          const scanX = (local * 0.58) % 1.25;
+          if (LS_ECG_FULL.has(k.uiIndex)) {
+            const dist = Math.abs(k.nx - scanX);
+            const boost = dist < 0.16 ? 1 - dist / 0.16 : 0;
+            col = lerpRgb({ r: 0, g: 195, b: 235 }, { r: 210, g: 255, b: 255 }, boost * 0.85);
+          } else {
+            const fadeOut = clamp01(1 - local / 0.45);
+            col = { r: 0, g: clamp255(cCyan.g * fadeOut * 0.5), b: clamp255(cCyan.b * fadeOut * 0.5) };
+          }
+        } else if (cycle < 21.0) {
+          // Scene 4: Left Cyan ECG + Right Beating Red/Pink Heart
+          const local = cycle - 15.8;
+          const beatCycle = (local * 1.15) % 1.0;
+          const b1 = Math.exp(-Math.pow((beatCycle - 0.15) / 0.07, 2));
+          const b2 = 0.72 * Math.exp(-Math.pow((beatCycle - 0.34) / 0.08, 2));
+          const pulse = 0.42 + Math.max(b1, b2) * 0.58;
+          const reveal = clamp01(local / 0.8);
+
+          if (LS_HEART_RIGHT.has(k.uiIndex)) {
+            const p = pulse * reveal;
+            col = { r: clamp255(cHeart.r * p), g: clamp255(cHeart.g * p), b: clamp255(cHeart.b * p) };
+          } else if (LS_ECG_LEFT.has(k.uiIndex)) {
+            const scanX = (local * 0.65) % 0.6;
+            const boost = Math.abs(k.nx - scanX) < 0.12 ? 0.75 : 0;
+            col = lerpRgb({ r: 0, g: 195, b: 235 }, { r: 215, g: 255, b: 255 }, boost);
+          }
+        } else {
+          // Scene 5: 5-row aligned Golden "LOVE" reveal L -> R
+          const local = cycle - 21.0;
+          const sweepX = clamp01(local / 2.2) * 1.15;
+          const fadeEnd = local > 4.8 ? clamp01(1 - (local - 4.8) / 0.7) : 1;
+          if (LS_LOVE_KEYS.has(k.uiIndex) && k.nx <= sweepX) {
+            const shimmer = 0.88 + 0.12 * Math.sin(local * 5.0 - k.nx * 6.0);
+            const kMul = shimmer * fadeEnd;
+            col = { r: clamp255(cGold.r * kMul), g: clamp255(cGold.g * kMul), b: clamp255(cGold.b * kMul) };
+          }
+        }
+
+        return { ...col, a: isOverlay && col.r === 0 && col.g === 0 && col.b === 0 ? 0 : 1 };
     }
 
     if (effect === "matrix") {

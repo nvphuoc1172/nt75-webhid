@@ -320,6 +320,7 @@
         <button class="sidebar-item" data-sub="sideled" data-i18n="sideLightEdge">✨ LED viền</button>
         <button class="sidebar-item" data-sub="music" data-i18n="sideLightMusic">🎵 Nháy theo nhạc</button>
         <button class="sidebar-item" data-sub="livefx" data-i18n="sideLightLiveFx">⚡ Live FX (Nâng cao)</button>
+        <button class="sidebar-item" data-sub="slides" data-i18n="sideLightSlides">🎞️ Custom Slide</button>
       </aside>
 
       <div class="via-main">
@@ -634,6 +635,132 @@
               <option value="30">30 FPS (Mượt cao)</option>
             </select>
           </div>
+        </div>
+
+        <div id="light-pane-slides" style="display:none; flex-direction:column; gap:12px;">
+          <!-- Playback & Storage Bar -->
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 data-i18n="slidesTitle">Custom Slide Animation (CMD 0x12 RAM)</h3>
+                <p class="muted" data-i18n="slidesSubtitle">Mỗi Slide gồm: Fill màu từng phím + Hiệu ứng chuyển tiếp + Hiệu ứng giữ Slide. Nhấp/kéo trên bàn phím ảo để tô trực tiếp (chuột phải xóa).</p>
+              </div>
+              <span id="slideStatusBadge" class="status-pill">
+                <span class="status-dot"></span>
+                <span id="slideStatusText" data-i18n="musicStatusIdle">Đang tắt</span>
+              </span>
+            </div>
+
+            <div class="music-controls-bar" style="flex-wrap:wrap;">
+              <button id="btnSlidePlay" class="btn btn-primary btn-sm" data-i18n="slidesBtnPlay">▶ Phát toàn bộ</button>
+              <button id="btnSlideStopFull" class="btn btn-danger btn-sm" style="display:none;" data-i18n="slidesBtnStop">⏹ Dừng</button>
+              <button id="btnSlideSaveApp" class="btn btn-teal btn-sm" style="margin-left:auto;" data-i18n="slidesBtnSaveApp">💾 Lưu trên app</button>
+              <button id="btnSlideExport" class="btn btn-sm" data-i18n="slidesBtnExport">Xuất JSON</button>
+              <button id="btnSlideImport" class="btn btn-sm" data-i18n="slidesBtnImport">Nhập JSON</button>
+              <input id="fileSlideImport" type="file" accept=".json" style="display:none;" />
+            </div>
+          </div>
+
+          <!-- Separate Box: Built-in Animation Templates -->
+          <div class="card" style="border-color:rgba(168,85,247,0.35);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                <h3 data-i18n="slidesTemplatesBoxTitle">✨ Kho Animation Mẫu (Templates)</h3>
+                <p class="muted" style="font-size:12px; margin:2px 0 8px;" data-i18n="slidesTemplatesBoxDesc">Chọn nhanh 1 bộ mẫu có sẵn để phát thử hoặc chỉnh sửa lại, hoặc bấm "Tạo bộ trống" để tự thiết kế từ đầu ở khu vực Custom bên dưới.</p>
+              </div>
+              <button id="btnSlideNewBlank" class="btn btn-sm" data-i18n="slidesBtnNewBlank">📄 Tạo bộ trống</button>
+            </div>
+            <div id="slideTemplateGrid" class="chip-grid"></div>
+          </div>
+
+          <!-- Separate Workspace: Custom Slide Editor -->
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+              <strong style="font-size:13px;" data-i18n="slidesCustomWorkspaceTitle">🎨 Khu vực Tự Custom — Danh sách Slide (Timeline):</strong>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button id="btnSlidePreviewOne" class="btn btn-sm btn-teal" data-i18n="slidesBtnPreviewOne">👁️ Preview Slide này</button>
+                <button id="btnSlideStopOne" class="btn btn-danger btn-sm" style="display:none;" data-i18n="slidesBtnStop">⏹ Dừng</button>
+                <button id="btnSlideAdd" class="btn btn-sm" data-i18n="slidesBtnAdd">+ Thêm</button>
+                <button id="btnSlideRename" class="btn btn-sm" data-i18n="slidesBtnRename">✏️ Đổi tên</button>
+                <button id="btnSlideDup" class="btn btn-sm" data-i18n="slidesBtnDup">Nhân bản</button>
+                <button id="btnSlideMoveLeft" class="btn btn-sm" title="Di chuyển trái">←</button>
+                <button id="btnSlideMoveRight" class="btn btn-sm" title="Di chuyển phải">→</button>
+                <button id="btnSlideDelete" class="btn btn-sm btn-danger" data-i18n="slidesBtnDelete">Xóa</button>
+              </div>
+            </div>
+            <p class="muted" style="font-size:11.5px; margin:0 0 8px;" data-i18n="slidesRenameHint">Mẹo: Chọn Slide rồi bấm "✏️ Đổi tên" để sửa tên (tối đa 30 ký tự). Slide đầu tiên mặc định có nền tắt LED.</p>
+            <div id="slideListStrip" class="chip-grid"></div>
+          </div>
+
+          <!-- 1. Unified Card: Slide Effect Colors & In-Slide Hold Effect -->
+          <div class="card">
+            <h3 data-i18n="slidesFillAndFxTitle">1. Hiệu ứng &amp; Màu hiệu ứng trên Slide đang chọn</h3>
+            <p class="muted" style="font-size:12px; margin:2px 0 6px;" data-i18n="slidesPaintHint">🖱️ Di/nhấn chuột trái trên bàn phím ảo để tô màu, di/nhấn chuột phải để xóa (tắt LED phím).</p>
+            <div class="rgb-row" style="margin-top:6px;">
+              <label class="muted"><span data-i18n="slidesBrushLabel">Màu cọ hiệu ứng:</span> <input id="slideBrushColor" type="color" value="#ff2a6d" /></label>
+              <button id="btnSlideFillAll" class="btn btn-sm" data-i18n="customRgbFillAll">Tô toàn bộ</button>
+              <button id="btnSlideClearAll" class="btn btn-sm" data-i18n="customRgbClearAll">Tắt toàn bộ</button>
+              <span class="muted" style="font-size:12px; margin-left:6px;" data-i18n="slidesQuickMaskLabel">Mẫu nhanh:</span>
+              <button class="btn btn-sm" data-slide-mask="heart_center">♥ Tim</button>
+              <button class="btn btn-sm" data-slide-mask="star_center">★ Sao</button>
+              <button class="btn btn-sm" data-slide-mask="ecg_full">ECG</button>
+              <button class="btn btn-sm" data-slide-mask="love">LOVE</button>
+              <button class="btn btn-sm" data-slide-mask="border_frame" data-i18n="slidesMaskBorder">Viền</button>
+            </div>
+            <div class="rgb-row" style="margin-top:6px;">
+              <span class="muted" style="font-size:12px;" data-i18n="slidesRecentColorsLabel">Màu vừa dùng:</span>
+              <div id="slideRecentColors" class="swatches" style="margin:0;"></div>
+            </div>
+
+            <div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+              <strong style="font-size:12.5px;" data-i18n="slidesFxSubTitle">Hiệu ứng trong lúc giữ Slide:</strong>
+              <p class="muted" style="font-size:12px; margin:2px 0 8px;" data-i18n="slidesFxNote">Hiệu ứng chạy lặp ngay trên Slide sau khi chuyển tiếp xong: Đứng yên, Dải băng chéo lướt qua (trả lại nền cũ sau đuôi), Tia quét sáng (hợp đường ECG), Nhịp tim đập hoặc Lấp lánh. Giữ (ms) là thời gian dừng ở Slide này; Màu hiệu ứng áp cho Dải băng chéo &amp; Tia quét.</p>
+              <div id="slideFxChips" class="chip-grid" style="margin-bottom:10px;"></div>
+              <div class="rgb-row">
+                <label class="muted"><span data-i18n="slidesHoldMs">Giữ (ms):</span> <input id="slideHoldMs" type="number" min="100" max="20000" step="100" value="1500" style="width:82px; text-align:center;" /></label>
+                <label class="muted"><span data-i18n="slidesFxColorLabel">Màu nhấn hiệu ứng:</span> <input id="slideFxColor" type="color" value="#ff2a6d" /></label>
+              </div>
+              <div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <canvas id="slideFxPreviewCanvas" width="325" height="96" style="background:#0d0e14; border:1px solid var(--border); border-radius:8px; display:block;"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Transition In + Background Change Control -->
+          <div class="card">
+            <h3 data-i18n="slidesTransTitle">2. Hiệu ứng chuyển tiếp vào Slide &amp; Đổi màu nền</h3>
+            <p class="muted" style="font-size:12px; margin:2px 0 8px;" data-i18n="slidesTransNote">Nền chỉ thay đổi khi đi qua hiệu ứng chuyển tiếp này (Slide 1 mặc định bắt đầu từ nền tắt LED). Chọn kiểu quét/mờ, Thời gian (ms) càng lớn chuyển càng mượt. Bật Viền dẫn để thêm vệt sáng chạy ở mép dẫn đầu (vd: viền Vàng kéo nền Cyan).</p>
+            <div id="slideTransChips" class="chip-grid" style="margin-bottom:10px;"></div>
+            <div class="rgb-row">
+              <label class="muted"><span data-i18n="slidesDurationMs">Thời gian (ms):</span> <input id="slideTransMs" type="number" min="0" max="10000" step="100" value="1200" style="width:82px; text-align:center;" /></label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                <input id="slideBgOff" type="checkbox" checked />
+                <span data-i18n="slidesBgOffLabel">Nền tắt LED</span>
+              </label>
+              <label class="muted"><span data-i18n="slidesBgColorLabel">Màu nền sau chuyển tiếp:</span> <input id="slideBgColor" type="color" value="#000000" /></label>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:500;">
+                <input id="slideUseEdge" type="checkbox" />
+                <span data-i18n="slidesEdgeLabel">Viền dẫn</span>
+              </label>
+              <input id="slideEdgeColor" type="color" value="#ffd400" title="Màu viền dẫn" />
+            </div>
+            <div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <canvas id="slideTransPreviewCanvas" width="325" height="96" style="background:#0d0e14; border:1px solid var(--border); border-radius:8px; display:block;"></canvas>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <label><span data-i18n="slidesPlaybackLabel">Độ sáng &amp; Tốc độ gửi phím (FPS):</span> <strong id="slideBrightnessVal" style="color:var(--via-accent)">100%</strong></label>
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+              <input id="slideBrightness" type="range" min="10" max="100" step="5" value="100" style="width:150px;" />
+              <select id="slideFpsSelect">
+                <option value="15">15 FPS (Nhẹ)</option>
+                <option value="25" selected>25 FPS (Cân bằng)</option>
+                <option value="30">30 FPS (Mượt cao)</option>
+              </select>
+            </div>
+          </div>
+          <p class="muted" style="font-size:11.5px; margin:-4px 0 0;" data-i18n="slidesPlaybackNote">Gợi ý: Dùng "👁️ Preview Slide này" để xem lặp riêng Slide đang chọn (gồm Chuyển tiếp + Giữ Slide) khi tinh chỉnh; dùng "▶ Phát toàn bộ" để chạy trọn chuỗi Animation từ đầu đến cuối. Để 15–25 FPS là nhẹ nhất cho USB.</p>
         </div>
       </div>
     </div>

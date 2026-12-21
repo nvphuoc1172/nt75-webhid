@@ -17,6 +17,8 @@
   --via-accent: #e05a6d;
   --via-accent-hover: #ee6c7e;
   --via-accent-soft: rgba(224, 90, 109, 0.16);
+  --via-accent-border: rgba(224, 90, 109, 0.55);
+  --via-accent-glow: rgba(224, 90, 109, 0.45);
   --via-teal: #2dd4bf;
   --via-purple: #a855f7;
   --via-purple-soft: rgba(168, 85, 247, 0.18);
@@ -94,8 +96,8 @@ button, input, select {
   color: var(--via-accent);
   width: 34px;
   height: 34px;
-  border: 1.5px solid rgba(224, 90, 109, 0.55);
-  background: rgba(224, 90, 109, 0.1);
+  border: 1.5px solid var(--via-accent-border);
+  background: var(--via-accent-soft);
   border-radius: 8px;
   display: inline-flex;
   align-items: center;
@@ -459,6 +461,82 @@ button, input, select {
   --chassis-cols: 22.5;
 }
 
+/* F-englingdu F75 variant: slimmer bezels & sharper corners */
+.keyboard-chassis.is-f75 {
+  border-radius: 6px;
+  padding: 12px;
+  width: calc(var(--chassis-cols) * var(--key-unit) + 24px);
+  height: calc(6 * var(--key-unit) + 24px);
+}
+
+/* F-englingdu F75 has no Side/Edge LED — hide rim & underglow completely */
+.keyboard-chassis.is-f75::before,
+.keyboard-chassis.is-f75::after {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+/* Live 128x128 TFT Screen widget on F-englingdu F75 chassis (replaces PrtSc slot at x=14.0) */
+.tft-screen-widget {
+  position: absolute;
+  left: calc(12px + 14.0 * var(--key-unit));
+  top: 12px;
+  width: calc(var(--key-unit) - 4px);
+  height: calc(var(--key-unit) - 4px);
+  border-radius: 5px;
+  background: #07080d;
+  border: 2px solid #2c2f3c;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.85), 0 2px 8px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tft-screen-widget:hover {
+  border-color: var(--via-teal);
+}
+
+.tft-screen-widget canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.device-model-select {
+  background: var(--bg-input);
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.tft-preview-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  background: #0b0c12;
+  border: 2px solid var(--border-hi);
+  border-radius: 10px;
+}
+
+.tft-preview-frame canvas {
+  width: 168px;
+  height: 168px;
+  border-radius: 6px;
+  background: #000;
+  border: 1px solid #2c2f3c;
+  image-rendering: pixelated;
+}
+
 /* Outer Side LED underglow cast onto the frosted transparent stage background */
 .keyboard-chassis::before {
   content: "";
@@ -628,7 +706,7 @@ button, input, select {
 
 .keycap.selected {
   z-index: 8;
-  box-shadow: 0 0 0 2px var(--via-accent), 0 0 16px rgba(224, 90, 109, 0.5);
+  box-shadow: 0 0 0 2px var(--via-accent), 0 0 16px var(--via-accent-glow);
 }
 
 .keycap.selected .keycap-dish {
@@ -786,6 +864,11 @@ button, input, select {
   justify-content: center;
   z-index: 9;
   transition: all 0.14s ease;
+}
+
+.keyboard-chassis.is-f75 .knob-widget {
+  left: calc(12px + 15.25 * var(--key-unit));
+  top: 12px;
 }
 
 .knob-widget::before {
@@ -1314,7 +1397,7 @@ input[type="range"] {
 .macro-icon-btn:hover:not(:disabled) {
   color: var(--text);
   border-color: var(--via-accent);
-  background: rgba(224, 90, 109, 0.12);
+  background: var(--via-accent-soft);
 }
 
 .macro-icon-btn:disabled {
@@ -1747,4 +1830,312 @@ body.auto-save-mode #btnApplySideLed {
   .sidebar-card {
     display: none;
   }
+}
+
+/* ==================== MULTI-LAYER OVERLAY LIVE FX STUDIO ==================== */
+.livefx-mode-pills .btn.active {
+  background: var(--via-accent);
+  color: #fff;
+  border-color: var(--via-accent);
+}
+.livefx-layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.livefx-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 12px;
+}
+.livefx-layer-row.selected,
+.livefx-layer-row.active {
+  border-color: var(--via-teal);
+  background: rgba(45, 212, 191, 0.08);
+}
+.livefx-layer-row.disabled {
+  opacity: 0.5;
+}
+.livefx-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-dim);
+  text-transform: uppercase;
+}
+.livefx-layer-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+}
+.keycap.fx-mask-key {
+  outline: 2px solid var(--via-teal) !important;
+  outline-offset: -1px;
+}
+
+/* Polished dark dropdown & grouped optgroup menus */
+select {
+  color-scheme: dark;
+  background-color: #191b24;
+  color: var(--text, #eef0f6);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  padding: 6px 28px 6px 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+select:hover:not(:disabled) {
+  border-color: var(--via-accent-border);
+  background-color: #202330;
+}
+select:focus {
+  outline: none;
+  border-color: var(--via-teal, #2dd4bf);
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.22);
+}
+select optgroup {
+  background-color: #14161e;
+  color: #2dd4bf;
+  font-weight: 700;
+  font-style: normal;
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+  padding: 6px 8px 4px;
+}
+select option {
+  background-color: #1c1f2b;
+  color: #e6e8f0;
+  font-weight: 500;
+  padding: 6px 10px;
+}
+select option:checked {
+  background-color: #2c3245;
+  color: #ffffff;
+}
+
+/* ==================== LIGHT THEME (App-wide) ==================== */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-app: #eff2f7;
+  --bg-stage: #e5e9f2;
+  --bg-dock: #f6f8fc;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
+  --bg-input: #f1f4f9;
+  --border: #d5dce8;
+  --border-hi: #b6c0d4;
+
+  --via-accent: #d9465b;
+  --via-accent-hover: #c5364c;
+  --via-accent-soft: rgba(217, 70, 91, 0.12);
+  --via-teal: #0d9488;
+  --via-purple: #9333ea;
+  --via-purple-soft: rgba(147, 51, 234, 0.12);
+  --via-blue: #2563eb;
+  --via-warn: #d97706;
+  --via-ok: #16a34a;
+
+  --text: #181b26;
+  --text-dim: #4c5366;
+  --text-muted: #767f96;
+}
+
+:root[data-theme="light"] .btn {
+  background: #ffffff;
+  border-color: var(--border);
+  color: var(--text);
+}
+:root[data-theme="light"] .btn:hover:not(:disabled) {
+  background: #f1f4fa;
+  border-color: var(--border-hi);
+}
+:root[data-theme="light"] .btn-primary {
+  background: var(--via-accent);
+  border-color: var(--via-accent);
+  color: #ffffff;
+}
+:root[data-theme="light"] .btn-primary:hover:not(:disabled) {
+  background: var(--via-accent-hover);
+}
+:root[data-theme="light"] .btn-teal {
+  background: rgba(13, 148, 136, 0.12);
+  border-color: rgba(13, 148, 136, 0.45);
+  color: #0f766e;
+}
+:root[data-theme="light"] .btn-danger {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #b91c1c;
+}
+:root[data-theme="light"] .card,
+:root[data-theme="light"] .sidebar-card {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+:root[data-theme="light"] .setting-row,
+:root[data-theme="light"] .livefx-layer-row,
+:root[data-theme="light"] .fn-guide-item {
+  background: #f8fafd;
+  border-color: var(--border);
+}
+:root[data-theme="light"] .livefx-layer-row.selected,
+:root[data-theme="light"] .livefx-layer-row.active {
+  background: rgba(13, 148, 136, 0.1);
+  border-color: var(--via-teal);
+}
+:root[data-theme="light"] .livefx-badge {
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--text-dim);
+}
+:root[data-theme="light"] .key-tile,
+:root[data-theme="light"] .chip {
+  background: #f4f6fb;
+  border-color: var(--border);
+  color: var(--text);
+}
+:root[data-theme="light"] .key-tile:hover,
+:root[data-theme="light"] .chip:hover {
+  background: #e9eef7;
+  border-color: var(--via-accent);
+}
+:root[data-theme="light"] .chip.active,
+:root[data-theme="light"] .livefx-mode-pills button.active {
+  background: var(--via-accent);
+  border-color: var(--via-accent);
+  color: #ffffff;
+}
+:root[data-theme="light"] .via-nav-btn {
+  color: var(--text-dim);
+}
+:root[data-theme="light"] .via-nav-btn:hover,
+:root[data-theme="light"] .via-nav-btn.active {
+  color: var(--via-accent);
+}
+:root[data-theme="light"] select {
+  color-scheme: light;
+  background-color: #ffffff;
+  color: var(--text);
+  border-color: var(--border);
+}
+:root[data-theme="light"] select:hover:not(:disabled) {
+  background-color: #f8fafd;
+  border-color: var(--via-accent);
+}
+:root[data-theme="light"] select optgroup {
+  background-color: #eef2f8;
+  color: #0f766e;
+}
+:root[data-theme="light"] select option {
+  background-color: #ffffff;
+  color: #181b26;
+}
+:root[data-theme="light"] select option:checked {
+  background-color: #e2e8f4;
+  color: #0f172a;
+}
+:root[data-theme="light"] input[type="text"],
+:root[data-theme="light"] input[type="number"],
+:root[data-theme="light"] textarea {
+  background: #ffffff;
+  color: var(--text);
+  border-color: var(--border);
+}
+:root[data-theme="light"] kbd {
+  background: #e9edf5;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}
+:root[data-theme="light"] .toast {
+  background: #1e2230;
+  color: #f8fafc;
+}
+:root[data-theme="light"] .layer-fn-banner {
+  background: rgba(147, 51, 234, 0.08);
+  border-color: rgba(147, 51, 234, 0.25);
+}
+:root[data-theme="light"] .layer-fn-banner .muted {
+  color: #6b21a8 !important;
+}
+:root[data-theme="light"] .via-stage {
+  background:
+    radial-gradient(ellipse at 50% 55%, #f5f7fc 0%, #dde3ef 76%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(203, 213, 225, 0.35) 100%);
+  border-bottom: 1px solid var(--border);
+}
+:root[data-theme="light"] .via-layer-label {
+  color: #475569;
+}
+:root[data-theme="light"] .case-dot {
+  border-color: rgba(15, 23, 42, 0.3);
+}
+:root[data-theme="light"] .case-dot.active {
+  border-color: #0f172a;
+}
+/* Keep virtual keycap & knob legends crisp white on dark keycap dishes in Light Theme */
+:root[data-theme="light"] .keycap,
+:root[data-theme="light"] .keycap-dish,
+:root[data-theme="light"] .keycap-main,
+:root[data-theme="light"] .keycap-label,
+:root[data-theme="light"] .knob-widget,
+:root[data-theme="light"] .knob-label {
+  color: #f1f3f8;
+}
+:root[data-theme="light"] .keycap-sub,
+:root[data-theme="light"] .keycap-mod,
+:root[data-theme="light"] .knob-sub {
+  color: #b8bed0;
+}
+:root[data-theme="light"] .keycap.is-trns .keycap-main {
+  color: #9ca3b8;
+}
+:root[data-theme="light"] .sidebar-item.active {
+  color: var(--via-accent);
+  font-weight: 700;
+}
+:root[data-theme="light"] .kc-tile {
+  background: #ffffff;
+  color: #181b26;
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 0 #cbd5e1;
+}
+:root[data-theme="light"] .kc-tile:hover {
+  border-color: var(--via-accent);
+  background: var(--via-accent-soft);
+  color: #0f172a;
+}
+:root[data-theme="light"] .kc-tile small {
+  color: #64748b;
+}
+
+/* Theme Appearance Accent Swatches */
+.accent-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: var(--accent-swatch);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.accent-dot:hover {
+  transform: scale(1.12);
+}
+.accent-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--via-accent);
+}
+:root[data-theme="light"] .accent-dot {
+  border-color: rgba(15, 23, 42, 0.22);
+}
+:root[data-theme="light"] .accent-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #0f172a;
 }

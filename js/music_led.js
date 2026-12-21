@@ -14,6 +14,19 @@ export const MUSIC_STYLES = [
   { id: "sparkle", vi: "Lấp lánh theo giai điệu", en: "Rhythm Sparkle" },
 ];
 
+export const F75_MUSIC_STYLES = [
+  { id: "f75_audio_dance", vi: "Vũ điệu âm thanh êm dịu (Audio dance - soft)", en: "Audio dance - soft" },
+  { id: "f75_dazzling_rock", vi: "Chớp rực Rock (Dazzling - rock)", en: "Dazzling - rock" },
+  { id: "f75_clouds_snow", vi: "Mây bay tuyết rơi (Clouds rise & snow fly)", en: "Clouds rise and snow fly" },
+  { id: "f75_light_field", vi: "Trường sáng giọng hát (Light Field - voice)", en: "Light Field Change - voice" },
+  { id: "f75_gurgling_stream", vi: "Suối chảy róc rách (The gurgling stream)", en: "The gurgling stream - regular" },
+  { id: "f75_blooming", vi: "Hoa nở đam mê (Blooming - passion)", en: "Blooming - passion" },
+  { id: "f75_pearl_jade", vi: "Ngọc rơi mâm ngọc (Pearl falling jade plate)", en: "Pearl falling jade plate" },
+  { id: "f75_clouds_moon", vi: "Mây theo trăng (Clouds follow the moon)", en: "Clouds follow the moon" },
+  { id: "f75_mountains_water", vi: "Núi non & dòng chảy (Mountains & Flowing Water)", en: "Mountains and Flowing Water" },
+  { id: "f75_raining_silk", vi: "Mưa giăng như lụa (Raining like silk)", en: "Raining like silk - regular" },
+];
+
 export const MUSIC_PALETTES = [
   { id: "rainbow", vi: "Cầu vồng (Rainbow)", en: "Rainbow Spectrum" },
   { id: "fingers", vi: "Màu 10 ngón tay (Chuẩn mẫu)", en: "10-Finger Chart Colors" },
@@ -652,6 +665,101 @@ export class MusicLedEngine {
         const sp = this.sparkles.get(k.uiIndex);
         intensity = sp ? sp.life : (bass > 0.03 ? bass * 0.18 : 0);
         colorPos = sp ? sp.pos : k.nx;
+      } else if (this.style === "f75_audio_dance") {
+        // Soft dancing bars rising smoothly from bottom with gentle sine sway
+        const bIdx = Math.min(15, Math.floor(k.nx * 16));
+        const lvl = this.bands[bIdx];
+        const rowFromBottom = (5 - k.row) / 5;
+        const sway = 0.06 * Math.sin(k.nx * 8 + this.hueShift * 0.06);
+        const h = lvl * 1.15 + sway;
+        if (lvl > 0.02 && h > rowFromBottom) {
+          intensity = Math.min(1, 0.35 + (h - rowFromBottom) * 2.2);
+        }
+        colorPos = (k.nx * 0.7 + (1 - k.ny) * 0.3) % 1;
+      } else if (this.style === "f75_dazzling_rock") {
+        // High-energy rock strobe: explosive bass core + treble corner flashes
+        const treble = (this.bands[11] + this.bands[12] + this.bands[13] + this.bands[14]) * 0.25;
+        const flash = Math.pow(Math.min(1, bass * 1.25), 1.4);
+        const edgeBoost = k.dist > 0.55 ? treble * 1.3 : 0;
+        const jitter = 0.75 + 0.25 * Math.sin(k.uiIndex * 11.7 + this.hueShift * 0.35);
+        intensity = Math.min(1, (flash * 0.85 + edgeBoost) * jitter);
+        colorPos = (k.dist * 0.6 + bass * 0.5 + this.hueShift * 0.01) % 1;
+      } else if (this.style === "f75_clouds_snow") {
+        // Falling snow dots on top + soft rolling bass clouds at bottom
+        const snowPhase = (k.uiIndex * 0.37 + this.hueShift * 0.035) % 1;
+        const snow = snowPhase > 0.84 ? ((snowPhase - 0.84) / 0.16) * Math.min(1, avgEnergy * 1.6 + 0.15) : 0;
+        const cloudRow = k.row >= 3 ? bass * (0.45 + 0.55 * (k.row - 2) / 3) * (0.7 + 0.3 * Math.sin(k.nx * 6 + this.hueShift * 0.04)) : 0;
+        intensity = Math.min(1, Math.max(snow, cloudRow));
+        colorPos = snow > cloudRow ? 0.58 : (k.nx * 0.5 + 0.5);
+      } else if (this.style === "f75_light_field") {
+        // Vocal/mid-range moving light field sweeping smoothly across the board
+        const mid = (this.bands[4] + this.bands[5] + this.bands[6] + this.bands[7] + this.bands[8]) * 0.2;
+        const focusX = 0.5 + 0.38 * Math.sin(this.hueShift * 0.035);
+        const focusY = 0.5 + 0.25 * Math.cos(this.hueShift * 0.025);
+        const d = Math.hypot((k.nx - focusX) * 1.4, k.ny - focusY);
+        const field = Math.max(0, 1 - d / (0.35 + mid * 0.95));
+        intensity = mid > 0.02 ? Math.min(1, field * (0.4 + mid * 1.1)) : 0;
+        colorPos = (d * 0.8 + k.nx * 0.2) % 1;
+      } else if (this.style === "f75_gurgling_stream") {
+        // Flowing left-to-right meandering stream whose thickness follows energy
+        const waveY = 0.5 + 0.34 * Math.sin(k.nx * Math.PI * 2.2 - this.hueShift * 0.075);
+        const bandWidth = 0.16 + avgEnergy * 0.42;
+        const distY = Math.abs(k.ny - waveY);
+        if (avgEnergy > 0.02 && distY < bandWidth) {
+          intensity = Math.min(1, (1 - distY / bandWidth) * (0.45 + avgEnergy * 1.1));
+        }
+        colorPos = (k.nx * 0.75 + this.hueShift * 0.008) % 1;
+      } else if (this.style === "f75_blooming") {
+        // Passionate radial petal bloom expanding from center on beats
+        const ang = Math.atan2(k.ny - 0.5, k.nx - 0.5);
+        const petals = 0.7 + 0.3 * Math.cos(ang * 5 - this.hueShift * 0.06);
+        const radius = (bass * 0.95 + avgEnergy * 0.45) * 1.15 * petals;
+        if (radius > 0.05 && k.dist < radius) {
+          intensity = Math.min(1, (1 - k.dist / Math.max(0.1, radius)) * 0.65 + 0.35);
+        }
+        colorPos = ((ang / (Math.PI * 2) + 1) * 0.5 + k.dist * 0.5) % 1;
+      } else if (this.style === "f75_pearl_jade") {
+        // Bouncing bright pearls scattered by frequency bands + sparkle bursts
+        const sp = this.sparkles.get(k.uiIndex);
+        const bIdx = Math.min(15, Math.floor(k.nx * 16));
+        const lvl = this.bands[bIdx];
+        const targetRow = 5 - Math.min(5, Math.floor(lvl * 6));
+        const pearl = lvl > 0.06 && Math.abs(k.row - targetRow) < 0.6 ? Math.min(1, lvl * 1.35) : 0;
+        intensity = Math.min(1, Math.max(pearl, sp ? sp.life * 0.95 : 0));
+        colorPos = sp ? sp.pos : (bIdx / 15);
+      } else if (this.style === "f75_clouds_moon") {
+        // Glowing moon halo in center surrounded by drifting reactive clouds
+        const moon = Math.max(0, 1 - k.dist / (0.28 + bass * 0.48));
+        const drift = 0.5 + 0.5 * Math.sin(k.nx * 5.5 - this.hueShift * 0.04 + k.ny * 2.5);
+        const clouds = avgEnergy > 0.02 ? drift * avgEnergy * 0.85 : 0;
+        intensity = Math.min(1, Math.max(moon * (0.3 + bass * 0.9), clouds));
+        colorPos = moon > clouds ? 0.14 : (0.55 + k.nx * 0.35);
+      } else if (this.style === "f75_mountains_water") {
+        // Peaked mountain silhouette EQ on rows 0..3 + shimmering water reflection on rows 4..5
+        const bIdx = Math.min(15, Math.floor(k.nx * 16));
+        const lvl = this.bands[bIdx];
+        if (k.row <= 3) {
+          const peakH = (3 - k.row) / 3;
+          if (lvl > 0.02 && lvl * 1.15 > peakH) {
+            intensity = Math.min(1, 0.4 + (lvl * 1.15 - peakH) * 2.0);
+          }
+          colorPos = 0.32 + k.nx * 0.35;
+        } else {
+          const ripple = 0.55 + 0.45 * Math.sin(k.nx * 12 + this.hueShift * 0.09 + k.row * 2);
+          intensity = lvl > 0.02 ? Math.min(0.85, lvl * ripple * 0.95) : 0;
+          colorPos = 0.58 + k.nx * 0.2;
+        }
+      } else if (this.style === "f75_raining_silk") {
+        // Silky vertical rain curtains whose speed & density follow volume
+        const colSeed = Math.sin(Math.floor(k.nx * 16) * 17.3 + 2.1) * 43758.5453;
+        const offset = colSeed - Math.floor(colSeed);
+        const dropY = ((this.hueShift * 0.045 * (0.8 + avgEnergy * 1.4) + offset * 6) % 7) - 0.5;
+        const dist = dropY - k.row;
+        if (avgEnergy > 0.015 && dist >= 0 && dist < 2.6) {
+          const fade = 1 - dist / 2.6;
+          intensity = Math.min(1, fade * fade * (0.35 + avgEnergy * 1.25));
+        }
+        colorPos = (k.nx * 0.6 + k.ny * 0.4) % 1;
       }
 
       // Hardware LED low-end cutoff (~5% of max 255 = 13) to prevent dim/muddy LED glow

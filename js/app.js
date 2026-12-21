@@ -26,9 +26,28 @@ import {
   formatHexBytes,
   describeKeycode,
 } from "./keycodes.js";
-import { NT75Device } from "./protocol.js";
-import { MusicLedEngine, MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
-import { LiveFxEngine, LIVE_FX_EFFECTS } from "./live_fx.js";
+import { NT75Device, NT75_FILTERS } from "./protocol.js";
+import {
+  F75Device,
+  F75_FILTERS,
+  F75_LAYOUT,
+  F75_SCREEN_W,
+  F75_SCREEN_H,
+  F75_MAX_GIF_FRAMES,
+  encodeRgbaToRgb565BE,
+} from "./protocol_f75.js";
+import { MusicLedEngine, MUSIC_STYLES, F75_MUSIC_STYLES, MUSIC_PALETTES } from "./music_led.js";
+import {
+  LiveFxEngine,
+  LIVE_FX_EFFECTS,
+  LIVE_FX_MAX_LAYERS,
+  LIVE_FX_LAYER_CATEGORIES,
+  LIVE_FX_LAYER_EFFECTS,
+  LIVE_FX_BLEND_MODES,
+  LIVE_FX_ZONES,
+  LIVE_FX_PRESETS,
+  createLiveFxLayer,
+} from "./live_fx.js";
 import {
   SlideStudioEngine,
   SLIDE_TRANSITIONS,
@@ -122,6 +141,9 @@ const MOD_UI_KEYS = new Set([
 
 const state = {
   lang: localStorage.getItem("nt75_lang") === "en" ? "en" : "vi",
+  themePref: localStorage.getItem("nt75_theme") || "system", // "system" | "dark" | "light"
+  themeAccent: localStorage.getItem("nt75_theme_accent") || "#e05a6d",
+  themeFont: localStorage.getItem("nt75_theme_font") || "system",
   activeTab: "keymap",
   profileIndex: 0,
   activeLayer: 0,
@@ -179,6 +201,9 @@ const $ = (id) => document.getElementById(id);
 const musicEngine = new MusicLedEngine();
 const liveFxEngine = new LiveFxEngine();
 const slideEngine = new SlideStudioEngine();
+let selectedLiveFxLayerIdx = 0;
+let selectedLiveFxLayerCat = "basic";
+let liveFxPickingKeys = false;
 const keycapVisuals = new Map();
 let musicHwReady = false;
 let liveFxHwReady = false;
@@ -227,9 +252,16 @@ const dev = new NT75Device((entry) => {
   if (hidLogEl.children.length > 200) hidLogEl.removeChild(hidLogEl.firstChild);
   hidLogEl.scrollTop = hidLogEl.scrollHeight;
 });
+const f75Dev = new F75Device((dir, msg) => dev.log(dir, msg));
 
-function t(key) {
-  return (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+function t(key, vars = null) {
+  let str = (I18N[state.lang] && I18N[state.lang][key]) || I18N.en[key] || key;
+  if (vars && typeof str === "string") {
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return str;
 }
 
 let toastTimer = null;
@@ -368,30 +400,138 @@ function updateConnectionUI() {
   const txt = $("statusText");
   pill.classList.remove("connected", "demo");
 
+  const modelSel = $("deviceModelSelect");
+  const screenNav = $("navScreenBtn");
+  const wirelessWarn = $("screenWirelessWarn");
+  const isF75Wireless = Boolean(f75Dev.connected && f75Dev.device && f75Dev.device.productId === 0x0150);
+
   if (dev.demoMode) {
     pill.classList.add("demo");
     txt.textContent = t("statusDemo");
     $("btnConnect").style.display = "inline-flex";
     $("btnDemo").style.display = "none";
     $("btnDisconnect").style.display = "inline-flex";
+    if (modelSel) modelSel.style.display = "";
+  } else if (f75Dev.connected) {
+    pill.classList.add("connected");
+    txt.textContent = `${t("statusConnected")}: F-englingdu F75${isF75Wireless ? " (2.4G)" : " (USB)"}`;
+    $("btnConnect").style.display = "none";
+    $("btnDemo").style.display = "none";
+    $("btnDisconnect").style.display = "inline-flex";
+    if (modelSel) modelSel.style.display = "none";
+    if (screenNav) screenNav.style.display = "";
   } else if (dev.connected) {
     pill.classList.add("connected");
     txt.textContent = `${t("statusConnected")}: ${dev.productName}`;
     $("btnConnect").style.display = "none";
     $("btnDemo").style.display = "none";
     $("btnDisconnect").style.display = "inline-flex";
+    // Strictly hide F75 TFT Screen tab & model switcher whenever NT75 or any non-F75 board is connected
+    if (modelSel) modelSel.style.display = "none";
+    if (screenNav) screenNav.style.display = "none";
+    if (state.deviceModel !== "nt75") {
+      state.deviceModel = "nt75";
+      if (state.activeTab === "screen") switchTab("keymap");
+      renderKeyboard();
+    }
   } else {
     txt.textContent = t("statusDisconnected");
     $("btnConnect").style.display = "inline-flex";
     $("btnDemo").style.display = "inline-flex";
     $("btnDisconnect").style.display = "none";
+    if (modelSel) modelSel.style.display = "";
+    if (screenNav) screenNav.style.display = state.deviceModel === "f75" ? "" : "none";
+  }
+
+  if (wirelessWarn) wirelessWarn.style.display = isF75Wireless ? "block" : "none";
+  if ($("btnScreenUpload") && !tftState.uploading) {
+    $("btnScreenUpload").disabled = isF75Wireless || tftState.encodedFrames.length === 0;
   }
 }
 
 /* ==================== SCULPTED VIA KEYBOARD VISUAL ==================== */
+const themeMediaQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+
+const THEME_FONT_STACKS = {
+  system: '"Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif',
+  bahnschrift: '"Bahnschrift", "Montserrat", "DIN Alternate", sans-serif',
+  verdana: '"Verdana", "Inter", "Geneva", sans-serif',
+  trebuchet: '"Trebuchet MS", "Roboto", "Tahoma", sans-serif',
+  serif: '"Times New Roman", "Palatino Linotype", serif',
+  mono: '"Consolas", "JetBrains Mono", "Cascadia Code", "Courier New", monospace',
+  hand: '"Segoe Print", "Comic Sans MS", cursive, sans-serif',
+};
+
+function applyThemeAccent(hex = state.themeAccent) {
+  const clean = /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toLowerCase() : "#e05a6d";
+  state.themeAccent = clean;
+  try { localStorage.setItem("nt75_theme_accent", clean); } catch (_) {}
+  const r = parseInt(clean.slice(1, 3), 16);
+  const g = parseInt(clean.slice(3, 5), 16);
+  const b = parseInt(clean.slice(5, 7), 16);
+  const root = document.documentElement;
+  const isLight = root.dataset.theme === "light";
+  const hr = isLight ? Math.max(0, r - 18) : Math.min(255, r + 18);
+  const hg = isLight ? Math.max(0, g - 18) : Math.min(255, g + 18);
+  const hb = isLight ? Math.max(0, b - 18) : Math.min(255, b + 18);
+  root.style.setProperty("--via-accent", clean);
+  root.style.setProperty("--via-accent-hover", `rgb(${hr}, ${hg}, ${hb})`);
+  root.style.setProperty("--via-accent-soft", `rgba(${r}, ${g}, ${b}, ${isLight ? 0.13 : 0.17})`);
+  root.style.setProperty("--via-accent-border", `rgba(${r}, ${g}, ${b}, 0.58)`);
+  root.style.setProperty("--via-accent-glow", `rgba(${r}, ${g}, ${b}, 0.45)`);
+
+  if ($("themeAccentPicker")) $("themeAccentPicker").value = clean;
+  if ($("themeAccentSwatches")) {
+    $("themeAccentSwatches").querySelectorAll(".accent-dot").forEach((dot) => {
+      dot.classList.toggle("active", (dot.dataset.accent || "").toLowerCase() === clean);
+    });
+  }
+}
+
+function applyThemeFont(fontId = state.themeFont) {
+  const key = THEME_FONT_STACKS[fontId] ? fontId : "system";
+  state.themeFont = key;
+  try { localStorage.setItem("nt75_theme_font", key); } catch (_) {}
+  document.body.style.fontFamily = THEME_FONT_STACKS[key];
+  if ($("themeFontSelect")) $("themeFontSelect").value = key;
+}
+
+function applyTheme(pref = state.themePref) {
+  const valid = ["system", "dark", "light"];
+  const chosen = valid.includes(pref) ? pref : "system";
+  state.themePref = chosen;
+  try {
+    localStorage.setItem("nt75_theme", chosen);
+  } catch (_) {}
+  const resolved =
+    chosen === "system"
+      ? (themeMediaQuery && themeMediaQuery.matches ? "light" : "dark")
+      : chosen;
+  document.documentElement.dataset.theme = resolved;
+  for (const containerId of ["themeToggle", "sysThemeModeGroup"]) {
+    const el = $(containerId);
+    if (el) {
+      el.querySelectorAll("button[data-theme-pref]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.themePref === chosen);
+      });
+    }
+  }
+  applyThemeAccent(state.themeAccent);
+  applyThemeFont(state.themeFont);
+}
+
+if (themeMediaQuery) {
+  const onSysThemeChange = () => {
+    if (state.themePref === "system") applyTheme("system");
+  };
+  if (themeMediaQuery.addEventListener) themeMediaQuery.addEventListener("change", onSysThemeChange);
+  else if (themeMediaQuery.addListener) themeMediaQuery.addListener(onSysThemeChange);
+}
+
 function applyCaseColor(colorId) {
-  const valid = ["milky", "black", "white", "transparent", "pink", "yellow"];
-  const chosen = valid.includes(colorId) ? colorId : "milky";
+  const valid = state.deviceModel === "f75" ? ["white", "black"] : ["milky", "black", "white", "transparent", "pink", "yellow"];
+  const fallback = state.deviceModel === "f75" ? "white" : "milky";
+  const chosen = valid.includes(colorId) ? colorId : fallback;
   state.caseColor = chosen;
   try {
     localStorage.setItem("nt75_case_color", chosen);
@@ -408,7 +548,9 @@ function applyCaseColor(colorId) {
   const pills = $("caseColorPills");
   if (pills) {
     pills.querySelectorAll(".case-dot").forEach((b) => {
-      b.classList.toggle("active", b.dataset.case === chosen);
+      const allowed = valid.includes(b.dataset.case);
+      b.style.display = allowed ? "" : "none";
+      b.classList.toggle("active", allowed && b.dataset.case === chosen);
     });
   }
   if (!isLiveRgbActive() && keycapVisuals.size > 0) {
@@ -492,7 +634,8 @@ try {
 
 function scheduleAutoApply(delayMs = 450) {
   if (saveMode !== "auto_blur") return;
-  if (!dev.connected || dev.demoMode || isLiveRgbActive()) return;
+  // Never auto-flash Keymap/LED to F75 or while Live RGB (Music/Live FX) is streaming
+  if (!dev.connected || dev.demoMode || f75Dev.connected || isLiveRgbActive()) return;
   if (autoSaveInFlight) {
     autoSaveQueued = true;
     return;
@@ -562,12 +705,13 @@ function paintPerKeySlot(uiIndex, erase = false) {
 function renderKeyboard() {
   const chassis = $("keyboardChassis");
   chassis.dataset.case = state.caseColor || "milky";
-  chassis.querySelectorAll(".keycap, .knob-widget").forEach((el) => el.remove());
+  chassis.querySelectorAll(".keycap, .knob-widget, .tft-screen-widget").forEach((el) => el.remove());
   keycapVisuals.clear();
   testerKeyEls.clear();
 
   if (state.activeTab === "tester") {
     chassis.classList.add("is-full108");
+    chassis.classList.remove("is-f75");
     for (const k of FULL_108_LAYOUT) {
       const el = document.createElement("div");
       el.className = "keycap";
@@ -607,9 +751,13 @@ function renderKeyboard() {
   }
 
   chassis.classList.remove("is-full108");
+  const isF75 = state.deviceModel === "f75";
+  chassis.classList.toggle("is-f75", isF75);
+  const activeLayout = isF75 ? F75_LAYOUT : NT75_LAYOUT;
+  const padCss = isF75 ? "12px" : "16px";
   const isPerKeyMode = state.activeTab === "backlight" && state.config.ledModeHw === 20;
 
-  for (const k of NT75_LAYOUT) {
+  for (const k of activeLayout) {
     const el = document.createElement("div");
     el.className = "keycap";
     el.dataset.uiIndex = k.uiIndex;
@@ -645,8 +793,8 @@ function renderKeyboard() {
       if (isBlank) el.classList.add("is-blank");
     }
 
-    el.style.left = `calc(16px + ${k.x} * var(--key-unit))`;
-    el.style.top = `calc(16px + ${k.row} * var(--key-unit))`;
+    el.style.left = `calc(${padCss} + ${k.x} * var(--key-unit))`;
+    el.style.top = `calc(${padCss} + ${k.row} * var(--key-unit))`;
     el.style.width = `calc(${k.w} * var(--key-unit) - 4px)`;
     el.style.height = `calc(var(--key-unit) - 4px)`;
 
@@ -742,10 +890,30 @@ function renderKeyboard() {
       if (state.config.ledModeHw === 7 || state.config.ledModeHw === 8 || state.config.ledModeHw === 9) {
         triggerRgbReactivePulse(k.uiIndex);
       }
+      if (liveFxEngine.running && !liveFxPickingKeys) {
+        liveFxEngine.triggerKeyPulse(k.uiIndex);
+      }
       if (state.activeTab === "tester") return;
       if (isSlidePainterActive()) {
         paintSlideSlot(k.uiIndex, false);
         return;
+      }
+      if (
+        state.activeTab === "backlight" &&
+        liveFxEngine.mode === "layers" &&
+        liveFxPickingKeys
+      ) {
+        const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+        if (layer && layer.zone === "custom") {
+          const cur = Array.isArray(layer.customKeys) ? layer.customKeys : [];
+          const pos = cur.indexOf(k.uiIndex);
+          if (pos >= 0) cur.splice(pos, 1);
+          else cur.push(k.uiIndex);
+          layer.customKeys = cur;
+          renderLiveFxLayerEditor();
+          renderLiveFxMaskHighlights();
+          return;
+        }
       }
       if (state.activeTab === "backlight" && state.config.ledModeHw === 20) {
         paintPerKeySlot(k.uiIndex, false);
@@ -761,11 +929,28 @@ function renderKeyboard() {
     chassis.appendChild(el);
   }
 
+  // On F-englingdu F75, render live 128x128 TFT Screen widget in the PrtSc slot (x=14.0)
+  if (isF75) {
+    const tftWrap = document.createElement("div");
+    tftWrap.className = "tft-screen-widget";
+    tftWrap.title = state.lang === "vi" ? "Màn hình TFT 128×128 (Nhấp để tùy chỉnh Ảnh/GIF)" : "128×128 TFT Screen (Click to customize Image/GIF)";
+    const tftCanvas = document.createElement("canvas");
+    tftCanvas.id = "chassisTftCanvas";
+    tftCanvas.width = F75_SCREEN_W;
+    tftCanvas.height = F75_SCREEN_H;
+    tftWrap.appendChild(tftCanvas);
+    tftWrap.addEventListener("click", () => switchTab("screen"));
+    chassis.appendChild(tftWrap);
+    drawChassisTftFrame();
+  }
+
   // Render decorative Rotary Knob at top-right of NT75 chassis (hardware-fixed Vol/Mute on stock firmware)
   const knobEl = document.createElement("div");
   knobEl.className = "knob-widget knob-readonly";
-  knobEl.title = state.lang === "vi" ? "Núm xoay âm lượng (Cố định phần cứng: Vol- / Mute / Vol+)" : "Volume Knob (Hardware-fixed: Vol- / Mute / Vol+)";
-  knobEl.innerHTML = `<span>KNOB</span><small>VOL</small>`;
+  knobEl.title = isF75
+    ? (state.lang === "vi" ? "Núm xoay F75 (Chỉnh menu màn hình TFT — cố định phần cứng)" : "F75 Rotary Knob (TFT screen menu — hardware-fixed)")
+    : (state.lang === "vi" ? "Núm xoay âm lượng (Cố định phần cứng: Vol- / Mute / Vol+)" : "Volume Knob (Hardware-fixed: Vol- / Mute / Vol+)");
+  knobEl.innerHTML = isF75 ? `<span>KNOB</span><small>TFT</small>` : `<span>KNOB</span><small>VOL</small>`;
   chassis.appendChild(knobEl);
 
   if (!isLiveRgbActive()) {
@@ -876,7 +1061,7 @@ function applySideLedPreview(nowMs = performance.now()) {
   const chassis = $("keyboardChassis");
   if (!chassis) return;
   const s = state.sideLed;
-  const muted = state.activeTab === "tester";
+  const muted = state.activeTab === "tester" || state.deviceModel === "f75";
   const mode = Number(s?.mode ?? 0);
   const bright = Number(s?.brightness ?? 3);
   const isOff = muted || !s || bright === 0 || mode === 6;
@@ -1033,7 +1218,140 @@ function renderRgbPreviewFrame(nowMs) {
       const dy = (vis.row - 2.5) * 1.4;
       const dist = Math.hypot(dx, dy);
 
-      switch (mode) {
+      if (state.deviceModel === "f75") {
+        // F-englingdu F75 hardware-accurate RGB preview simulation (NT75 remains untouched below)
+        const keyRandHue = seededHue(uiIdx * 17 + 3);
+        switch (mode) {
+          case 1: // Neon_stream (Sóng lượn ngang thuần, không chéo)
+            hue = ((nx * 360 - t * 135) % 360 + 360) % 360;
+            intensity = 0.8 + 0.2 * Math.sin(nx * 6 - t * 3.5);
+            break;
+          case 2: // Colorful waterfall (Chảy từ trên xuống dưới theo hàng)
+            hue = ((ny * 300 - t * 110) % 360 + 360) % 360;
+            intensity = 0.65 + 0.35 * Math.sin(ny * 5 - t * 3.0);
+            break;
+          case 3: { // Rotating windmill (Cối xay gió RGB xoay quanh tâm)
+            const angDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+            hue = ((angDeg - t * 160) % 360 + 360) % 360;
+            intensity = 0.85 + 0.15 * Math.sin((angDeg * Math.PI) / 90 - t * 3);
+            break;
+          }
+          case 4: // Rainbow (Quang phổ)
+            hue = (t * 36) % 360;
+            intensity = 1;
+            break;
+          case 5: // Respire (Màu ngẫu nhiên tĩnh từng phím, thở lên xuống)
+            hue = keyRandHue;
+            intensity = 0.08 + 0.92 * (0.5 + 0.5 * Math.sin(t * 1.4));
+            break;
+          case 6: // Fixed_on (Tĩnh, Colorful là ô màu ngẫu nhiên từng phím)
+            hue = keyRandHue;
+            intensity = 1;
+            break;
+          case 7: // Reaction (Phản ứng đúng phím bấm, màu ngẫu nhiên)
+            intensity = 0.06;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              if (Math.hypot(vis.x - p.x, vis.row - p.row) < 0.85) {
+                const v = Math.max(0, 1 - age * 1.15);
+                if (v > intensity) { intensity = v; hue = p.hue; }
+              }
+            }
+            break;
+          case 8: // Ripples_shining (Gợn sóng lan tỏa, màu ngẫu nhiên)
+            intensity = 0.06;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              const radius = age * 13 * speedMul;
+              const d = Math.hypot(vis.x - p.x, (vis.row - p.row) * 1.25);
+              const ring = Math.max(0, 1 - Math.abs(d - radius) / 1.9) * Math.max(0, 1 - age * 0.85);
+              if (ring > intensity) { intensity = ring; hue = seededHue(uiIdx * 11 + Math.floor(p.hue)); }
+            }
+            break;
+          case 9: // Flash_away (Xuyên hàng, màu ngẫu nhiên)
+            intensity = 0.06;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              if (Math.abs(vis.row - p.row) < 0.5) {
+                const spread = age * 18 * speedMul;
+                const d = Math.abs(vis.x - p.x);
+                const beam = Math.max(0, 1 - Math.abs(d - spread) / 2.0) * Math.max(0, 1 - age * 0.9);
+                if (beam > intensity) { intensity = beam; hue = seededHue(uiIdx * 7 + Math.floor(p.hue)); }
+              }
+            }
+            break;
+          case 10: { // Stars_twinkle (Nháy phím ngẫu nhiên, màu ngẫu nhiên)
+            const seed = Math.sin(uiIdx * 12.9898 + 78.233) * 43758.5453;
+            const phase = (seed - Math.floor(seed)) * 6.283;
+            const twinkle = Math.pow(Math.max(0, Math.sin(t * 2.8 + phase)), 4);
+            hue = seededHue(uiIdx * 19 + Math.floor(t * 0.8));
+            intensity = 0.08 + 0.92 * twinkle;
+            break;
+          }
+          case 11: { // Shadow_disappear (Sáng full màu ngẫu nhiên, nhấn tắt rồi fade-in ra màu mới)
+            hue = keyRandHue;
+            intensity = 0.9;
+            for (const p of rgbPreviewState.pulses) {
+              const age = (nowMs - p.t0) / 1000;
+              if (Math.hypot(vis.x - p.x, vis.row - p.row) < 0.85 && age < 1.2) {
+                hue = p.hue;
+                intensity = Math.min(0.95, age / 1.0);
+              }
+            }
+            break;
+          }
+          case 12: { // Retro_snake (Con rắn ziczac nhiều màu sắc ngẫu nhiên trên từng phím)
+            const rowEven = vis.row % 2 === 0;
+            const snakePos = (vis.row * 16.5 + (rowEven ? vis.x : 16.25 - vis.x)) / 99;
+            const head = (t * 0.28) % 1;
+            const distSnake = (head - snakePos + 1) % 1;
+            const tail = distSnake < 0.24 ? 1 - distSnake / 0.24 : 0;
+            const lap = Math.floor(t * 0.28);
+            hue = seededHue(uiIdx * 73 + lap * 29 + 11);
+            intensity = 0.05 + 0.95 * tail;
+            break;
+          }
+          case 13: { // Sine_wave (Nền tĩnh màu ngẫu nhiên + sóng sin sáng quét sang 2 bên)
+            const wave = 0.5 + 0.5 * Math.sin(Math.abs(vis.x - 8.1) * 0.9 - t * 3.4);
+            hue = keyRandHue;
+            intensity = 0.35 + 0.65 * wave;
+            break;
+          }
+          case 14: { // Rainbow_wheel (Bánh xe màu RGB xoay tròn quanh tâm toàn bàn phím)
+            const angDeg = (Math.atan2((vis.row - 2.5) * 1.35, vis.x - 7.6) * 180) / Math.PI;
+            hue = ((angDeg + 180 - t * 140) % 360 + 360) % 360;
+            intensity = 0.94;
+            break;
+          }
+          case 15: { // Raindrops (Cột rơi màu ngẫu nhiên)
+            intensity = 0.04;
+            for (const drop of rgbPreviewState.rainDrops) {
+              if (Math.abs(vis.x - drop.x) < 0.85 && vis.row <= drop.y) {
+                const tail = Math.max(0, 1 - (drop.y - vis.row) / 1.85);
+                if (tail > intensity) { intensity = tail; hue = drop.hue; }
+              }
+            }
+            break;
+          }
+          case 16: { // Retinue scanning (Quét qua lại 2 bên, đổi màu khi đổi chiều)
+            const scanPhase = t * 1.4;
+            const sweepIdx = Math.floor(scanPhase / Math.PI);
+            const scanX = ((Math.sin(scanPhase) + 1) / 2) * 16.25;
+            const bar = Math.max(0, 1 - Math.abs(vis.x - scanX) / 2.2);
+            hue = seededHue(sweepIdx);
+            intensity = 0.08 + 0.92 * bar;
+            break;
+          }
+          case 18: // Blossoming (Hoa nở tỏa tròn)
+            hue = (dist * 34 - t * 70) % 360;
+            intensity = 0.45 + 0.55 * Math.sin(dist * 1.1 - t * 2.1);
+            break;
+          default:
+            hue = keyRandHue;
+            intensity = 1;
+            break;
+        }
+      } else switch (mode) {
         case 1: // Corrugated Wave (Sóng lượn)
           hue = (nx * 320 + ny * 90 - dir * t * 140) % 360;
           intensity = 0.72 + 0.28 * Math.sin(nx * 6 - dir * t * 4);
@@ -2076,14 +2394,36 @@ function textToMacroEvents(text, delay) {
   return events;
 }
 
+const F75_LIGHT_MODE_LABELS = {
+  1: { vi: "Dòng chảy Neon (Neon Stream)", en: "Neon Stream" },
+  2: { vi: "Thác nước sắc màu (Waterfall)", en: "Waterfall" },
+  3: { vi: "Cối xay gió RGB (Rotating Windmill)", en: "Rotating Windmill" },
+  4: { vi: "Cầu vồng (Rainbow)", en: "Rainbow" },
+  5: { vi: "Hơi thở (Breath)", en: "Breath (Respire)" },
+  6: { vi: "Sáng tĩnh (Static)", en: "Static (Fixed on)" },
+  7: { vi: "Phản hồi phím (Reaction)", en: "Reaction" },
+  8: { vi: "Gợn nước (Ripples Shining)", en: "Ripples Shining" },
+  9: { vi: "Tia sáng theo hàng (Row Flash)", en: "Row Flash" },
+  10: { vi: "Sao lấp lánh (Stars Twinkle)", en: "Stars Twinkle" },
+  11: { vi: "Chạm đổi màu (Fade Shift)", en: "Fade Shift" },
+  12: { vi: "Rắn săn mồi (Retro Snake)", en: "Retro Snake" },
+  13: { vi: "Sóng hình Sin (Sine Wave)", en: "Sine Wave" },
+  14: { vi: "Bánh xe cầu vồng (Rainbow Wheel)", en: "Rainbow Wheel" },
+  15: { vi: "Mưa rơi (Rain Drops)", en: "Rain Drops" },
+  16: { vi: "Quét sáng (Retinue Scanning)", en: "Retinue Scanning" },
+  18: { vi: "Hoa nở (Blossoming)", en: "Blossoming" },
+};
+
 /* ==================== BACKLIGHT EDITOR ==================== */
 function renderLightModeSelect() {
   const sel = $("lightModeSelect");
   sel.innerHTML = "";
+  const isF75 = state.deviceModel === "f75";
   for (const m of LIGHT_MODES) {
     const opt = document.createElement("option");
     opt.value = String(m.hwValue);
-    opt.textContent = m[state.lang] || m.en;
+    const f75Label = isF75 ? F75_LIGHT_MODE_LABELS[m.hwValue] : null;
+    opt.textContent = f75Label ? (f75Label[state.lang] || f75Label.en) : (m[state.lang] || m.en);
     sel.appendChild(opt);
   }
   sel.value = String(state.config.ledModeHw);
@@ -2131,20 +2471,37 @@ function setRgbFromHex(hex) {
   state.config.blue = parseInt(clean.slice(4, 6), 16);
 }
 
+// F-englingdu F75 per-mode control overrides (keeps NT75 LIGHT_MODES 100% untouched)
+const F75_MODE_CAPS = {
+  2: { supportsColor: false, supportsSpeed: true, supportsDir: true },   // Waterfall
+  3: { supportsColor: false, supportsSpeed: true, supportsDir: true },   // Rotating Windmill
+  4: { supportsColor: false, supportsSpeed: true, supportsDir: false },  // Rainbow
+  14: { supportsColor: true, supportsSpeed: true, supportsDir: true },   // Rainbow Wheel
+  18: { supportsColor: false, supportsSpeed: true, supportsDir: false }, // Blossoming
+};
+
 function syncConfigControls() {
   const c = state.config;
-  const modeMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
+  const baseMeta = LIGHT_MODES.find((m) => m.hwValue === Number(c.ledModeHw));
+  const f75Cap = state.deviceModel === "f75" ? F75_MODE_CAPS[Number(c.ledModeHw)] : null;
+  const modeMeta = baseMeta && f75Cap ? { ...baseMeta, ...f75Cap } : baseMeta;
   const isRgbOnlyMode = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20 && c.ledModeHw !== 21 && c.ledModeHw !== 29);
   const lockColorControls = Boolean(modeMeta && modeMeta.supportsColor === false && c.ledModeHw !== 20);
   const lockSpeed = Boolean(modeMeta && modeMeta.supportsSpeed === false);
   const lockDir = Boolean(modeMeta && modeMeta.supportsDir === false);
 
   $("lightModeSelect").value = String(c.ledModeHw);
+  const maxSpd = state.deviceModel === "f75" ? 5 : 4;
+  if (c.brightness > 4) c.brightness = 4;
+  if (c.speed > maxSpd) c.speed = maxSpd;
+  $("lightBrightness").max = "4";
   $("lightBrightness").value = String(c.brightness);
   $("brightnessVal").textContent = `${c.brightness} / 4`;
+  $("lightSpeed").max = String(maxSpd);
   $("lightSpeed").value = String(c.speed);
   $("lightSpeed").disabled = lockSpeed;
-  $("speedVal").textContent = `${c.speed} / 4`;
+  $("speedVal").textContent = `${c.speed} / ${maxSpd}`;
+  if ($("lightDirRow")) $("lightDirRow").style.display = "";
   $("dirLR").classList.toggle("active", c.direction === 0);
   $("dirRL").classList.toggle("active", c.direction === 1);
   $("dirLR").disabled = lockDir;
@@ -2185,11 +2542,30 @@ function hexToRgbObj(hex) {
 function renderMusicControls() {
   const styleSel = $("musicStyleSelect");
   styleSel.innerHTML = "";
-  for (const s of MUSIC_STYLES) {
-    const opt = document.createElement("option");
-    opt.value = s.id;
-    opt.textContent = s[state.lang] || s.en;
-    styleSel.appendChild(opt);
+  const isF75 = state.deviceModel === "f75";
+  const groups = isF75
+    ? [
+        { label: "── F-englingdu F75 Audio Rhythm (10) ──", list: F75_MUSIC_STYLES },
+        { label: "── NT75 Pro Classic (7) ──", list: MUSIC_STYLES },
+      ]
+    : [
+        { label: "── NT75 Pro Classic (7) ──", list: MUSIC_STYLES },
+        { label: "── F75 Audio Rhythm (10) ──", list: F75_MUSIC_STYLES },
+      ];
+  for (const g of groups) {
+    const og = document.createElement("optgroup");
+    og.label = g.label;
+    for (const s of g.list) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = s[state.lang] || s.en;
+      og.appendChild(opt);
+    }
+    styleSel.appendChild(og);
+  }
+  const allIds = [...MUSIC_STYLES, ...F75_MUSIC_STYLES].map((s) => s.id);
+  if (!allIds.includes(musicEngine.style)) {
+    musicEngine.style = isF75 ? F75_MUSIC_STYLES[0].id : MUSIC_STYLES[0].id;
   }
   styleSel.value = musicEngine.style;
 
@@ -2214,6 +2590,9 @@ function loadLiveFxSettings() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
+      if (saved.mode === "single" || saved.mode === "layers") {
+        liveFxEngine.mode = saved.mode;
+      }
       if (typeof saved.effect === "string" && LIVE_FX_EFFECTS.some((f) => f.id === saved.effect)) {
         liveFxEngine.effect = saved.effect;
       }
@@ -2235,12 +2614,24 @@ function loadLiveFxSettings() {
       if (Number.isFinite(saved.targetFps)) {
         liveFxEngine.setTargetFps(Number(saved.targetFps));
       }
+      if (Array.isArray(saved.layers) && saved.layers.length > 0) {
+        liveFxEngine.layers = saved.layers.slice(0, LIVE_FX_MAX_LAYERS).map((l, i) =>
+          createLiveFxLayer({
+            ...l,
+            colorA: typeof l.colorA === "string" ? hexToRgbObj(l.colorA) : l.colorA,
+            colorB: typeof l.colorB === "string" ? hexToRgbObj(l.colorB) : l.colorB,
+            name: l.name || `Layer ${i + 1}`,
+          })
+        );
+        selectedLiveFxLayerIdx = Math.min(selectedLiveFxLayerIdx, liveFxEngine.layers.length - 1);
+      }
     }
   } catch (_) {}
 }
 
 function saveLiveFxSettings() {
   const payload = {
+    mode: liveFxEngine.mode,
     effect: liveFxEngine.effect,
     speed: Number(liveFxEngine.speed.toFixed(1)),
     brightness: Number(liveFxEngine.brightness.toFixed(2)),
@@ -2248,6 +2639,19 @@ function saveLiveFxSettings() {
     colorA: rgbToHex(liveFxEngine.colorA.r, liveFxEngine.colorA.g, liveFxEngine.colorA.b),
     colorB: rgbToHex(liveFxEngine.colorB.r, liveFxEngine.colorB.g, liveFxEngine.colorB.b),
     targetFps: liveFxEngine.targetFps,
+    layers: liveFxEngine.layers.slice(0, LIVE_FX_MAX_LAYERS).map((l) => ({
+      name: l.name,
+      enabled: Boolean(l.enabled),
+      effect: l.effect,
+      blend: l.blend,
+      opacity: Number((l.opacity ?? 1).toFixed(2)),
+      speed: Number((l.speed ?? 1).toFixed(1)),
+      zone: l.zone || "all",
+      customKeys: Array.isArray(l.customKeys) ? [...l.customKeys] : [],
+      useCustomColors: Boolean(l.useCustomColors),
+      colorA: rgbToHex(l.colorA.r, l.colorA.g, l.colorA.b),
+      colorB: rgbToHex(l.colorB.r, l.colorB.g, l.colorB.b),
+    })),
   };
   try {
     localStorage.setItem("nt75_livefx_settings", JSON.stringify(payload));
@@ -2257,7 +2661,227 @@ function saveLiveFxSettings() {
   }
 }
 
+function renderLiveFxMaskHighlights() {
+  const active =
+    state.activeTab === "backlight" &&
+    liveFxEngine.mode === "layers" &&
+    liveFxPickingKeys;
+  const layer = active ? liveFxEngine.layers[selectedLiveFxLayerIdx] : null;
+  const keySet = layer && layer.zone === "custom" ? new Set(layer.customKeys || []) : null;
+  for (const [uiIdx, vis] of keycapVisuals.entries()) {
+    vis.el.classList.toggle("fx-mask-key", Boolean(keySet && keySet.has(uiIdx)));
+  }
+}
+
+function populateLiveFxLayerEffectOptions() {
+  const layerFxSel = $("liveFxLayerEffect");
+  if (!layerFxSel) return;
+  layerFxSel.innerHTML = "";
+  for (const cat of LIVE_FX_LAYER_CATEGORIES) {
+    const grp = document.createElement("optgroup");
+    grp.label = `── ${cat[state.lang] || cat.en} ──`;
+    const items = LIVE_FX_LAYER_EFFECTS.filter((fx) => fx.category === cat.id);
+    for (const fx of items) {
+      const opt = document.createElement("option");
+      opt.value = fx.id;
+      opt.textContent = fx[state.lang] || fx.en;
+      grp.appendChild(opt);
+    }
+    layerFxSel.appendChild(grp);
+  }
+}
+
+function renderLiveFxLayerEditor() {
+  const editor = $("liveFxLayerEditor");
+  if (!editor) return;
+  const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+  if (!layer) {
+    editor.style.display = "none";
+    return;
+  }
+  editor.style.display = "block";
+  const fxDef = LIVE_FX_LAYER_EFFECTS.find((f) => f.id === layer.effect);
+  if ($("liveFxLayerEditorTitle")) {
+    $("liveFxLayerEditorTitle").textContent = `Layer ${selectedLiveFxLayerIdx + 1}: ${
+      fxDef ? fxDef[state.lang] || fxDef.en : layer.effect
+    }`;
+  }
+  if ($("liveFxLayerEffect")) $("liveFxLayerEffect").value = layer.effect;
+  if ($("liveFxLayerBlend")) $("liveFxLayerBlend").value = layer.blend;
+  if ($("liveFxLayerZone")) $("liveFxLayerZone").value = layer.zone || "all";
+  if ($("liveFxLayerOpacity")) {
+    const pct = Math.round((layer.opacity ?? 1) * 100);
+    $("liveFxLayerOpacity").value = String(pct);
+    if ($("liveFxLayerOpacityVal")) $("liveFxLayerOpacityVal").textContent = `${pct}%`;
+  }
+  if ($("liveFxLayerSpeed")) {
+    const sp = Number(layer.speed ?? 1);
+    $("liveFxLayerSpeed").value = sp.toFixed(1);
+    if ($("liveFxLayerSpeedVal")) $("liveFxLayerSpeedVal").textContent = `${sp.toFixed(1)}x`;
+  }
+  if ($("liveFxLayerCustomColor")) $("liveFxLayerCustomColor").checked = Boolean(layer.useCustomColors);
+  if ($("liveFxLayerColorA")) {
+    $("liveFxLayerColorA").value = rgbToHex(layer.colorA.r, layer.colorA.g, layer.colorA.b);
+  }
+  if ($("liveFxLayerColorB")) {
+    $("liveFxLayerColorB").value = rgbToHex(layer.colorB.r, layer.colorB.g, layer.colorB.b);
+  }
+  const customBar = $("liveFxCustomZoneBar");
+  if (customBar) {
+    const isCustom = layer.zone === "custom";
+    customBar.style.display = isCustom ? "flex" : "none";
+    if (!isCustom) liveFxPickingKeys = false;
+    if ($("liveFxCustomKeyCount")) {
+      const cnt = Array.isArray(layer.customKeys) ? layer.customKeys.length : 0;
+      $("liveFxCustomKeyCount").textContent = `${cnt} phím`;
+    }
+    const pickBtn = $("btnLiveFxPickKeys");
+    if (pickBtn) {
+      pickBtn.classList.toggle("btn-accent", liveFxPickingKeys);
+      pickBtn.classList.toggle("btn-ghost", !liveFxPickingKeys);
+      pickBtn.textContent = liveFxPickingKeys ? "✓ Đang chọn phím (click phím ảo)" : "🎯 Chọn phím trên bàn phím ảo";
+    }
+  }
+}
+
+function renderLiveFxLayerList() {
+  const list = $("liveFxLayerList");
+  if (!list) return;
+  list.innerHTML = "";
+  const layers = liveFxEngine.layers;
+  if (selectedLiveFxLayerIdx >= layers.length) {
+    selectedLiveFxLayerIdx = Math.max(0, layers.length - 1);
+  }
+  const countBadge = $("liveFxLayerCount");
+  if (countBadge) countBadge.textContent = String(layers.length);
+  const addBtn = $("btnLiveFxAddLayer");
+  if (addBtn) addBtn.disabled = layers.length >= LIVE_FX_MAX_LAYERS;
+  const delSelectedBtn = $("btnLiveFxDeleteLayer");
+  if (delSelectedBtn) delSelectedBtn.disabled = layers.length <= 1;
+
+  // Render top-most layer first (visual Photoshop-style stack)
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const l = layers[i];
+    const row = document.createElement("div");
+    row.className = "livefx-layer-row" + (i === selectedLiveFxLayerIdx ? " active" : "") + (!l.enabled ? " disabled" : "");
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(l.enabled);
+    cb.title = "Bật / tắt lớp";
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", (e) => {
+      l.enabled = e.target.checked;
+      renderLiveFxLayerList();
+    });
+
+    const fxDef = LIVE_FX_LAYER_EFFECTS.find((f) => f.id === l.effect);
+    const zoneDef = LIVE_FX_ZONES.find((z) => z.id === l.zone);
+    const title = document.createElement("span");
+    title.className = "livefx-layer-title";
+    title.textContent = `L${i + 1} · ${fxDef ? fxDef[state.lang] || fxDef.en : l.effect}`;
+
+    const badge = document.createElement("span");
+    badge.className = "livefx-badge";
+    const zoneShort = l.zone === "custom" ? `${(l.customKeys || []).length}k` : (zoneDef ? zoneDef.id : "all");
+    badge.textContent = `${l.blend} · ${Math.round((l.opacity ?? 1) * 100)}% · ${zoneShort}`;
+
+    const actions = document.createElement("div");
+    actions.className = "livefx-layer-actions";
+
+    const upBtn = document.createElement("button");
+    upBtn.textContent = "▲";
+    upBtn.title = "Đưa lên trên";
+    upBtn.disabled = i >= layers.length - 1;
+    upBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (i < layers.length - 1) {
+        [layers[i], layers[i + 1]] = [layers[i + 1], layers[i]];
+        if (selectedLiveFxLayerIdx === i) selectedLiveFxLayerIdx = i + 1;
+        else if (selectedLiveFxLayerIdx === i + 1) selectedLiveFxLayerIdx = i;
+        renderLiveFxLayerList();
+        renderLiveFxLayerEditor();
+      }
+    });
+
+    const downBtn = document.createElement("button");
+    downBtn.textContent = "▼";
+    downBtn.title = "Đưa xuống dưới";
+    downBtn.disabled = i <= 0;
+    downBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (i > 0) {
+        [layers[i], layers[i - 1]] = [layers[i - 1], layers[i]];
+        if (selectedLiveFxLayerIdx === i) selectedLiveFxLayerIdx = i - 1;
+        else if (selectedLiveFxLayerIdx === i - 1) selectedLiveFxLayerIdx = i;
+        renderLiveFxLayerList();
+        renderLiveFxLayerEditor();
+      }
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "✕";
+    delBtn.title = "Xóa lớp";
+    delBtn.disabled = layers.length <= 1;
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (layers.length <= 1) return;
+      layers.splice(i, 1);
+      selectedLiveFxLayerIdx = Math.min(selectedLiveFxLayerIdx, layers.length - 1);
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+
+    actions.append(upBtn, downBtn, delBtn);
+    row.append(cb, title, badge, actions);
+    row.addEventListener("click", () => {
+      selectedLiveFxLayerIdx = i;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+    list.appendChild(row);
+  }
+}
+
+function setLiveFxMode(mode) {
+  liveFxEngine.mode = mode === "layers" ? "layers" : "single";
+  if (liveFxEngine.mode !== "layers") {
+    liveFxPickingKeys = false;
+  }
+  syncLiveFxControls();
+  renderLiveFxMaskHighlights();
+}
+
+function applyLiveFxPreset(presetId) {
+  const preset = LIVE_FX_PRESETS[presetId];
+  if (!preset) return;
+  const rawLayers = typeof preset === "function" ? preset() : (preset.layers || []);
+  liveFxEngine.mode = "layers";
+  liveFxEngine.layers = rawLayers.slice(0, LIVE_FX_MAX_LAYERS).map((l, idx) =>
+    createLiveFxLayer({
+      ...l,
+      colorA: { ...l.colorA },
+      colorB: { ...l.colorB },
+      customKeys: [...(l.customKeys || [])],
+      name: `Layer ${idx + 1}`,
+    })
+  );
+  selectedLiveFxLayerIdx = 0;
+  liveFxPickingKeys = false;
+  syncLiveFxControls();
+  renderLiveFxMaskHighlights();
+  showToast(`Đã nạp preset: ${presetId}`);
+}
+
 function syncLiveFxControls() {
+  const isLayers = liveFxEngine.mode === "layers";
+  if ($("btnLiveFxModeSingle")) $("btnLiveFxModeSingle").classList.toggle("active", !isLayers);
+  if ($("btnLiveFxModeLayers")) $("btnLiveFxModeLayers").classList.toggle("active", isLayers);
+  if ($("liveFxSingleControls")) $("liveFxSingleControls").style.display = isLayers ? "none" : "block";
+  if ($("liveFxLayerStudio")) $("liveFxLayerStudio").style.display = isLayers ? "block" : "none";
+
   if ($("liveFxEffectSelect")) $("liveFxEffectSelect").value = liveFxEngine.effect;
   if ($("liveFxSpeed")) {
     $("liveFxSpeed").value = liveFxEngine.speed.toFixed(1);
@@ -2272,6 +2896,11 @@ function syncLiveFxControls() {
   if ($("liveFxColorA")) $("liveFxColorA").value = rgbToHex(liveFxEngine.colorA.r, liveFxEngine.colorA.g, liveFxEngine.colorA.b);
   if ($("liveFxColorB")) $("liveFxColorB").value = rgbToHex(liveFxEngine.colorB.r, liveFxEngine.colorB.g, liveFxEngine.colorB.b);
   if ($("liveFxFpsSelect")) $("liveFxFpsSelect").value = String(liveFxEngine.targetFps);
+
+  if (isLayers) {
+    renderLiveFxLayerList();
+    renderLiveFxLayerEditor();
+  }
 }
 
 function renderLiveFxControls() {
@@ -2283,6 +2912,27 @@ function renderLiveFxControls() {
       opt.value = fx.id;
       opt.textContent = fx[state.lang] || fx.en;
       fxSel.appendChild(opt);
+    }
+  }
+  populateLiveFxLayerEffectOptions(selectedLiveFxLayerCat);
+  const blendSel = $("liveFxLayerBlend");
+  if (blendSel) {
+    blendSel.innerHTML = "";
+    for (const bm of LIVE_FX_BLEND_MODES) {
+      const opt = document.createElement("option");
+      opt.value = bm.id;
+      opt.textContent = bm[state.lang] || bm.en;
+      blendSel.appendChild(opt);
+    }
+  }
+  const zoneSel = $("liveFxLayerZone");
+  if (zoneSel) {
+    zoneSel.innerHTML = "";
+    for (const z of LIVE_FX_ZONES) {
+      const opt = document.createElement("option");
+      opt.value = z.id;
+      opt.textContent = z[state.lang] || z.en;
+      zoneSel.appendChild(opt);
     }
   }
   syncLiveFxControls();
@@ -2298,6 +2948,9 @@ function updateLiveFxStatusUI() {
   badge.classList.toggle("connected", liveFxEngine.running);
   if (!liveFxEngine.running) {
     txt.textContent = t("musicStatusIdle");
+  } else if (f75Dev.connected) {
+    const modeTag = liveFxEngine.mode === "layers" ? ` (${liveFxEngine.layers.filter((l) => l.enabled).length} lớp)` : "";
+    txt.textContent = `Đang stream Live RAM -> F-englingdu F75${modeTag}`;
   } else if (!dev.connected || dev.demoMode) {
     txt.textContent = t("musicStatusScreenOnly");
   } else if (dev._liveLastError) {
@@ -2353,6 +3006,10 @@ function updateSlideStatusUI() {
   badge.classList.toggle("connected", slideEngine.running);
   if (!slideEngine.running) {
     txt.textContent = t("musicStatusIdle");
+  } else if (f75Dev.connected) {
+    txt.textContent = slideEngine.singleSlideMode
+      ? `${t("slidesStatusPreviewOne")} #${slideEngine.playIndex + 1} -> F-englingdu F75 (RAM)`
+      : `Đang stream Slide Animation -> F-englingdu F75 (RAM)`;
   } else if (!dev.connected || dev.demoMode) {
     txt.textContent = slideEngine.singleSlideMode
       ? `${t("slidesStatusPreviewOne")} #${slideEngine.playIndex + 1}`
@@ -2678,6 +3335,8 @@ function updateMusicStatusUI() {
   badge.classList.toggle("connected", musicEngine.running);
   if (!musicEngine.running) {
     txt.textContent = t("musicStatusIdle");
+  } else if (f75Dev.connected) {
+    txt.textContent = "Đang stream Nháy theo nhạc -> F-englingdu F75 (RAM)";
   } else if (!dev.connected || dev.demoMode) {
     txt.textContent = t("musicStatusScreenOnly");
   } else if (dev._liveLastError) {
@@ -2764,7 +3423,10 @@ async function startMusicMode(source) {
     }
     musicEngine.brightnessScale = Math.max(0.25, (state.config.brightness || 4) / 4);
 
-    if (dev.connected) {
+    if (f75Dev.connected) {
+      await f75Dev.enterLiveRgb();
+      musicHwReady = true;
+    } else if (dev.connected) {
       await dev.enterMusicMode();
       musicHwReady = true;
     }
@@ -2776,8 +3438,12 @@ async function startMusicMode(source) {
         if (!isHidden) {
           applyLiveMusicColorsToDom(colors);
         }
-        if (shouldSendHw && musicHwReady && dev.connected) {
-          dev.writeLiveRgbFrame(colors);
+        if (shouldSendHw && musicHwReady) {
+          if (f75Dev.connected) {
+            f75Dev.sendLiveRgbFrame(colors);
+          } else if (dev.connected) {
+            dev.writeLiveRgbFrame(colors);
+          }
         }
       },
       onStop: () => {
@@ -2805,12 +3471,16 @@ async function stopMusicMode(restoreHw = true) {
   clearMusicCanvas();
   updateMusicStatusUI();
 
-  // Always send CMD 0x13 to clear XRAM live RGB flag whenever Music Mode was active,
-  // even when switching directly to another lighting mode or Per-Key RGB!
-  if (wasLive && dev.connected) {
-    try {
-      await dev.exitMusicMode();
-    } catch (_) {}
+  if (wasLive) {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.exitLiveRgb(state.config);
+      } catch (_) {}
+    } else if (dev.connected) {
+      try {
+        await dev.exitMusicMode();
+      } catch (_) {}
+    }
   }
 
   if (restoreHw && state.config.ledModeHw === 29) {
@@ -2822,11 +3492,20 @@ async function stopMusicMode(restoreHw = true) {
 }
 
 async function startLiveFxMode() {
+  if (!dev.connected && !f75Dev.connected) {
+    showToast(t("msgNeedConnect"), true);
+    return;
+  }
   if (musicEngine.running) await stopMusicMode(false);
   if (slideEngine.running) await stopSlideStudioMode(false);
   liveFxHwReady = false;
+  liveFxEngine.setLayout(f75Dev.connected || state.deviceModel === "f75" ? F75_LAYOUT : NT75_LAYOUT);
+
   try {
-    if (dev.connected) {
+    if (f75Dev.connected) {
+      await f75Dev.enterLiveRgb();
+      liveFxHwReady = true;
+    } else if (dev.connected) {
       await dev.enterMusicMode();
       liveFxHwReady = true;
     }
@@ -2836,8 +3515,12 @@ async function startLiveFxMode() {
         if (!isHidden) {
           applyLiveMusicColorsToDom(colors);
         }
-        if (shouldSendHw && liveFxHwReady && dev.connected) {
-          dev.writeLiveRgbFrame(colors);
+        if (shouldSendHw && liveFxHwReady) {
+          if (f75Dev.connected) {
+            f75Dev.sendLiveRgbFrame(colors);
+          } else if (dev.connected) {
+            dev.writeLiveRgbFrame(colors);
+          }
         }
       },
     });
@@ -2856,13 +3539,21 @@ async function stopLiveFxMode(showNotice = true) {
   const wasRunning = liveFxEngine.running;
   const wasLive = wasRunning || liveFxHwReady;
   liveFxHwReady = false;
+  liveFxPickingKeys = false;
   liveFxEngine.stop();
+  renderLiveFxMaskHighlights();
   updateLiveFxStatusUI();
 
-  if (wasLive && dev.connected) {
-    try {
-      await dev.exitMusicMode();
-    } catch (_) {}
+  if (wasLive) {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.exitLiveRgb(state.config);
+      } catch (_) {}
+    } else if (dev.connected) {
+      try {
+        await dev.exitMusicMode();
+      } catch (_) {}
+    }
   }
 
   renderKeyboard();
@@ -2873,8 +3564,12 @@ async function startSlideStudioMode(singleSlide = false) {
   if (musicEngine.running) await stopMusicMode(false);
   if (liveFxEngine.running) await stopLiveFxMode(false);
   slideHwReady = false;
+  slideEngine.setLayout(f75Dev.connected || state.deviceModel === "f75" ? F75_LAYOUT : NT75_LAYOUT);
   try {
-    if (dev.connected) {
+    if (f75Dev.connected) {
+      await f75Dev.enterLiveRgb();
+      slideHwReady = true;
+    } else if (dev.connected) {
       await dev.enterMusicMode();
       slideHwReady = true;
     }
@@ -2889,8 +3584,12 @@ async function startSlideStudioMode(singleSlide = false) {
         if (!isHidden) {
           applyLiveMusicColorsToDom(colors);
         }
-        if (shouldSendHw && slideHwReady && dev.connected) {
-          dev.writeLiveRgbFrame(colors);
+        if (shouldSendHw && slideHwReady) {
+          if (f75Dev.connected) {
+            f75Dev.sendLiveRgbFrame(colors);
+          } else if (dev.connected) {
+            dev.writeLiveRgbFrame(colors);
+          }
         }
       },
     });
@@ -2914,10 +3613,16 @@ async function stopSlideStudioMode(showNotice = true) {
   updateSlideStatusUI();
   renderSlideListStrip();
 
-  if (wasLive && dev.connected) {
-    try {
-      await dev.exitMusicMode();
-    } catch (_) {}
+  if (wasLive) {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.exitLiveRgb(state.config);
+      } catch (_) {}
+    } else if (dev.connected) {
+      try {
+        await dev.exitMusicMode();
+      } catch (_) {}
+    }
   }
 
   renderKeyboard();
@@ -3229,6 +3934,7 @@ function switchTab(tabName) {
     document.activeElement.blur();
   }
   syncDesktopRawKeyMode();
+  syncConfigControls();
   renderKeyboard();
   if (applyUiScaleFn) applyUiScaleFn();
   if (tabName === "tester") renderKeyTesterUI();
@@ -3264,6 +3970,7 @@ function switchSysSubTab(sub) {
     b.classList.toggle("active", b.dataset.sub === sub);
   });
   $("sys-pane-hw").style.display = sub === "hw" ? "flex" : "none";
+  if ($("sys-pane-appearance")) $("sys-pane-appearance").style.display = sub === "appearance" ? "flex" : "none";
   $("sys-pane-io").style.display = sub === "io" ? "flex" : "none";
   $("sys-pane-diag").style.display = sub === "diag" ? "flex" : "none";
 }
@@ -3271,6 +3978,32 @@ function switchSysSubTab(sub) {
 function wireEvents() {
   if (!("hid" in navigator)) $("webhidWarning").style.display = "block";
 
+  for (const containerId of ["themeToggle", "sysThemeModeGroup"]) {
+    if ($(containerId)) {
+      $(containerId).querySelectorAll("button[data-theme-pref]").forEach((btn) => {
+        btn.addEventListener("click", () => applyTheme(btn.dataset.themePref));
+      });
+    }
+  }
+  if ($("themeAccentSwatches")) {
+    $("themeAccentSwatches").querySelectorAll(".accent-dot").forEach((dot) => {
+      dot.addEventListener("click", () => applyThemeAccent(dot.dataset.accent));
+    });
+  }
+  if ($("themeAccentPicker")) {
+    $("themeAccentPicker").addEventListener("input", (e) => applyThemeAccent(e.target.value));
+  }
+  if ($("themeFontSelect")) {
+    $("themeFontSelect").addEventListener("change", (e) => applyThemeFont(e.target.value));
+  }
+  if ($("btnResetAppearance")) {
+    $("btnResetAppearance").addEventListener("click", () => {
+      applyTheme("system");
+      applyThemeAccent("#e05a6d");
+      applyThemeFont("system");
+      showToast("Đã khôi phục giao diện mặc định.");
+    });
+  }
   $("langVi").addEventListener("click", () => {
     state.lang = "vi";
     try { localStorage.setItem("nt75_lang", "vi"); } catch (_) {}
@@ -3282,13 +4015,137 @@ function wireEvents() {
     applyLanguage();
   });
 
-  // Connection
+  function saveF75LocalProfile() {
+    try {
+      const payload = {
+        layers: state.layers,
+        perKeyColors: state.perKeyColors,
+        macros: state.macros.map((m) => ({
+          name: m.name,
+          events: Array.isArray(m.events) ? m.events : [],
+          actions: Array.isArray(m.actions) ? m.actions : undefined,
+        })),
+        config: {
+          ledModeHw: state.config.ledModeHw,
+          brightness: state.config.brightness,
+          speed: state.config.speed,
+          multiColor: state.config.multiColor,
+          red: state.config.red,
+          green: state.config.green,
+          blue: state.config.blue,
+          customGroup: state.config.customGroup,
+        },
+      };
+      localStorage.setItem("f75_profile_v1", JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function loadF75LocalProfile() {
+    try {
+      const raw = localStorage.getItem("f75_profile_v1");
+      if (!raw) return false;
+      const p = JSON.parse(raw);
+      if (p && p.layers && typeof p.layers === "object") {
+        for (let l = 0; l < 3; l++) {
+          const src = p.layers[l] || p.layers[String(l)];
+          if (!src || typeof src !== "object") continue;
+          const restored = {};
+          for (const [k, v] of Object.entries(src)) {
+            if (Array.isArray(v) && v.length >= 3) {
+              restored[Number(k)] = [v[0] & 0xff, v[1] & 0xff, v[2] & 0xff];
+            }
+          }
+          if (Object.keys(restored).length > 0) {
+            state.layers[l] = restored;
+          }
+        }
+      }
+      if (p && p.perKeyColors && typeof p.perKeyColors === "object") {
+        state.perKeyColors = { ...p.perKeyColors };
+      }
+      if (p && Array.isArray(p.macros)) {
+        for (let i = 0; i < Math.min(p.macros.length, state.macros.length); i++) {
+          const m = p.macros[i];
+          if (!m) continue;
+          state.macros[i] = {
+            name: typeof m.name === "string" ? m.name : `Macro ${i + 1}`,
+            events: Array.isArray(m.events) ? m.events : [],
+            ...(Array.isArray(m.actions) ? { actions: m.actions } : {}),
+          };
+        }
+        renderMacroEditor();
+        renderMacroKeyTiles();
+      }
+      if (p && p.config) {
+        state.config = { ...state.config, ...p.config };
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Connection (supports both NT75 0x320F and F-englingdu F75 0x258A:0x019D/0x0150)
   $("btnConnect").addEventListener("click", async () => {
     try {
-      await dev.connect();
+      if (!("hid" in navigator)) throw new Error("Trình duyệt không hỗ trợ WebHID.");
+      const devices = await navigator.hid.requestDevice({
+        filters: [...NT75_FILTERS, ...F75_FILTERS],
+      });
+      if (!devices || devices.length === 0) return;
+
+      const f75Match =
+        devices.find((d) => d.vendorId === 0x258a && d.collections.some((c) => c.usagePage === 0xff00 && c.usage === 0x0001)) ||
+        devices.find((d) => d.vendorId === 0x258a);
+
+      if (f75Match) {
+        if (dev.connected) await dev.disconnect();
+        await f75Dev.attachHidDevice(f75Match);
+        setDeviceModel("f75");
+        switchTab("screen");
+        updateConnectionUI();
+        try {
+          await f75Dev.syncClock();
+          const hasLocal = loadF75LocalProfile();
+          const led = await f75Dev.readLedConfig();
+          if (led) {
+            state.config.ledModeHw = led.isCustom ? 20 : led.ledModeHw;
+            state.config.customGroup = led.customGroup || 0;
+            syncConfigControls();
+          }
+          if (!hasLocal) {
+            for (let l = 0; l < 3; l++) {
+              const raw = await f75Dev.readMatrix(l);
+              if (raw && raw.length >= 384) {
+                const defLayer = Array.from({ length: TOTAL_UI_SLOTS }, (_, idx) => getDefaultForLayer(l, idx));
+                state.layers[l] = f75Dev.decodeMatrixToUiLayer(raw, defLayer, l);
+              }
+            }
+          }
+          snapshotSavedKeymap();
+          renderKeyboard();
+        } catch (readErr) {
+          f75Dev.log("SYS", `F75 initial read warning: ${readErr.message}`);
+        }
+        const f75Name = f75Match.productId === 0x0150 ? "F-englingdu F75 (2.4G)" : "F-englingdu F75";
+        if (tftState.encodedFrames.length === 0) {
+          loadF75TftCache(true).catch(() => {});
+        }
+        showToast(t("msgConnected", { name: f75Name }));
+        return;
+      }
+
+      if (f75Dev.connected) await f75Dev.disconnect();
+      const nt75Match =
+        devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c && c.usage === 0x0092)) ||
+        devices.find((d) => d.collections.some((c) => c.usagePage === 0xff1c)) ||
+        devices[0];
+      await dev._openTargetDevice(nt75Match);
+      setDeviceModel("nt75");
       await pullFromDevice();
       updateConnectionUI();
-      showToast(t("msgConnected"));
+      const nt75Name = (nt75Match && nt75Match.productName) || "NT75";
+      showToast(t("msgConnected", { name: nt75Name }));
     } catch (err) {
       showToast(err.message, true);
     }
@@ -3302,12 +4159,26 @@ function wireEvents() {
   });
 
   $("btnDisconnect").addEventListener("click", async () => {
+    const wasF75 = f75Dev.connected;
     if (musicEngine.running) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
     if (slideEngine.running) await stopSlideStudioMode(false);
-    await dev.disconnect();
+    if (f75Dev.connected) await f75Dev.disconnect();
+    if (dev.connected) await dev.disconnect();
+    if (wasF75) {
+      initDefaults();
+      syncConfigControls();
+      renderKeyboard();
+    }
     updateConnectionUI();
   });
+
+  const modelSel = $("deviceModelSelect");
+  if (modelSel) {
+    modelSel.addEventListener("change", () => {
+      setDeviceModel(modelSel.value);
+    });
+  }
 
   // Main VIA tabs
   $("mainTabs").querySelectorAll(".via-nav-btn").forEach((btn) => {
@@ -3322,7 +4193,28 @@ function wireEvents() {
     });
   });
 
+  async function flashF75ChangedLayers() {
+    let totalChanged = 0;
+    for (let l = 0; l < 3; l++) {
+      const base = (state.savedLayers && state.savedLayers[l]) || Array.from({ length: TOTAL_UI_SLOTS }, (_, idx) => getDefaultForLayer(l, idx));
+      totalChanged += await f75Dev.writeLayerKeymap(l, state.layers[l], base);
+    }
+    saveF75LocalProfile();
+    return totalChanged;
+  }
+
   $("btnFlashActiveLayer").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        await flashF75ChangedLayers();
+        snapshotSavedKeymap();
+        renderKeyboard();
+        showToast(t("msgSavedLayer"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     try {
       await dev.writeAllLayers(buildAllHwLayersForFlash());
@@ -3404,6 +4296,17 @@ function wireEvents() {
   });
 
   async function handleSaveKeymap() {
+    if (f75Dev.connected) {
+      try {
+        await flashF75ChangedLayers();
+        snapshotSavedKeymap();
+        renderKeyboard();
+        showToast(t("msgSavedLayer"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     try {
       await dev.writeAllLayers(buildAllHwLayersForFlash());
@@ -3531,7 +4434,7 @@ function wireEvents() {
   });
 
   $("btnFlashMacros").addEventListener("click", async () => {
-    if (!dev.connected) return showToast(t("msgNeedConnect"), true);
+    if (!dev.connected && !f75Dev.connected) return showToast(t("msgNeedConnect"), true);
     if (macroRecording) stopMacroRecording();
     for (const m of state.macros) {
       if (Array.isArray(m.actions)) {
@@ -3539,6 +4442,14 @@ function wireEvents() {
       }
     }
     try {
+      if (f75Dev.connected) {
+        await f75Dev.writeMacros(state.macros);
+        saveF75LocalProfile();
+        renderMacroEditor();
+        renderMacroKeyTiles();
+        showToast(t("msgMacroSaved"));
+        return;
+      }
       const sanitized = await dev.writeMacros(state.macros);
       if (Array.isArray(sanitized)) {
         for (let i = 0; i < Math.min(sanitized.length, state.macros.length); i++) {
@@ -3587,9 +4498,10 @@ function wireEvents() {
     if (!isLiveRgbActive()) renderKeyboard();
   });
   $("lightSpeed").addEventListener("input", (e) => {
+    const maxSpd = state.deviceModel === "f75" ? 5 : 4;
     state.config.speed = Number(e.target.value);
     markDirty("light");
-    $("speedVal").textContent = `${state.config.speed} / 4`;
+    $("speedVal").textContent = `${state.config.speed} / ${maxSpd}`;
   });
   $("dirLR").addEventListener("click", () => { state.config.direction = 0; markDirty("light"); syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
   $("dirRL").addEventListener("click", () => { state.config.direction = 1; markDirty("light"); syncConfigControls(); renderRgbPreviewFrame(performance.now()); });
@@ -3717,6 +4629,17 @@ function wireEvents() {
   }
 
   $("btnApplyLight").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        await f75Dev.writeLedConfig(state.config);
+        saveF75LocalProfile();
+        dirtyFlags.light = false;
+        showToast(t("msgSavedLight"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running && state.config.ledModeHw !== 29) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
@@ -3730,6 +4653,21 @@ function wireEvents() {
     }
   });
   $("btnFlashCustomRgb").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        state.config.ledModeHw = 20;
+        syncConfigControls();
+        await f75Dev.writeCustomRgb(state.perKeyColors, state.config);
+        await f75Dev.writeLedConfig(state.config);
+        saveF75LocalProfile();
+        dirtyFlags.customRgb = false;
+        dirtyFlags.light = false;
+        showToast(t("msgSavedCustomRgb"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     if (musicEngine.running) await stopMusicMode(false);
     if (liveFxEngine.running) await stopLiveFxMode(false);
@@ -3888,6 +4826,154 @@ function wireEvents() {
   if ($("liveFxFpsSelect")) {
     $("liveFxFpsSelect").addEventListener("change", (e) => {
       liveFxEngine.setTargetFps(Number(e.target.value));
+    });
+  }
+
+  // Multi-Layer Live FX Studio controls (up to 8 stacked layers)
+  if ($("btnLiveFxModeSingle")) {
+    $("btnLiveFxModeSingle").addEventListener("click", () => setLiveFxMode("single"));
+  }
+  if ($("btnLiveFxModeLayers")) {
+    $("btnLiveFxModeLayers").addEventListener("click", () => setLiveFxMode("layers"));
+  }
+  document.querySelectorAll("[data-fx-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => applyLiveFxPreset(btn.dataset.fxPreset));
+  });
+  if ($("btnLiveFxAddLayer")) {
+    $("btnLiveFxAddLayer").addEventListener("click", () => {
+      if (liveFxEngine.layers.length >= LIVE_FX_MAX_LAYERS) return;
+      const newLayer = createLiveFxLayer({
+        name: `Layer ${liveFxEngine.layers.length + 1}`,
+        effect: "sparkle",
+        blend: "add",
+        opacity: 0.85,
+        speed: 1.0,
+        zone: "all",
+      });
+      liveFxEngine.layers.push(newLayer);
+      selectedLiveFxLayerIdx = liveFxEngine.layers.length - 1;
+      liveFxPickingKeys = false;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("btnLiveFxDeleteLayer")) {
+    $("btnLiveFxDeleteLayer").addEventListener("click", () => {
+      if (liveFxEngine.layers.length <= 1) return;
+      liveFxEngine.layers.splice(selectedLiveFxLayerIdx, 1);
+      selectedLiveFxLayerIdx = Math.min(selectedLiveFxLayerIdx, liveFxEngine.layers.length - 1);
+      liveFxPickingKeys = false;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("liveFxLayerCatTabs")) {
+    $("liveFxLayerCatTabs").querySelectorAll("button[data-fx-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cat = btn.dataset.fxCat || "basic";
+        populateLiveFxLayerEffectOptions(cat);
+        const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+        const firstInCat = LIVE_FX_LAYER_EFFECTS.find((f) => f.category === cat);
+        if (layer && firstInCat && !LIVE_FX_LAYER_EFFECTS.some((f) => f.category === cat && f.id === layer.effect)) {
+          layer.effect = firstInCat.id;
+          if ($("liveFxLayerEffect")) $("liveFxLayerEffect").value = layer.effect;
+          renderLiveFxLayerList();
+          renderLiveFxLayerEditor();
+        }
+      });
+    });
+  }
+  if ($("liveFxLayerEffect")) {
+    $("liveFxLayerEffect").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.effect = e.target.value;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+    });
+  }
+  if ($("liveFxLayerBlend")) {
+    $("liveFxLayerBlend").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.blend = e.target.value;
+      renderLiveFxLayerList();
+    });
+  }
+  if ($("liveFxLayerZone")) {
+    $("liveFxLayerZone").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.zone = e.target.value;
+      if (layer.zone !== "custom") liveFxPickingKeys = false;
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("btnLiveFxPickKeys")) {
+    $("btnLiveFxPickKeys").addEventListener("click", () => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer || layer.zone !== "custom") return;
+      liveFxPickingKeys = !liveFxPickingKeys;
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("btnLiveFxClearKeys")) {
+    $("btnLiveFxClearKeys").addEventListener("click", () => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.customKeys = [];
+      renderLiveFxLayerList();
+      renderLiveFxLayerEditor();
+      renderLiveFxMaskHighlights();
+    });
+  }
+  if ($("liveFxLayerOpacity")) {
+    $("liveFxLayerOpacity").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      const pct = Math.max(0, Math.min(100, Number(e.target.value)));
+      layer.opacity = pct / 100;
+      if ($("liveFxLayerOpacityVal")) $("liveFxLayerOpacityVal").textContent = `${pct}%`;
+      renderLiveFxLayerList();
+    });
+  }
+  if ($("liveFxLayerSpeed")) {
+    $("liveFxLayerSpeed").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      const sp = Math.max(0.2, Math.min(3.0, Number(e.target.value)));
+      layer.speed = sp;
+      if ($("liveFxLayerSpeedVal")) $("liveFxLayerSpeedVal").textContent = `${sp.toFixed(1)}x`;
+    });
+  }
+  if ($("liveFxLayerCustomColor")) {
+    $("liveFxLayerCustomColor").addEventListener("change", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.useCustomColors = e.target.checked;
+    });
+  }
+  if ($("liveFxLayerColorA")) {
+    $("liveFxLayerColorA").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.colorA = hexToRgbObj(e.target.value);
+      layer.useCustomColors = true;
+      if ($("liveFxLayerCustomColor")) $("liveFxLayerCustomColor").checked = true;
+    });
+  }
+  if ($("liveFxLayerColorB")) {
+    $("liveFxLayerColorB").addEventListener("input", (e) => {
+      const layer = liveFxEngine.layers[selectedLiveFxLayerIdx];
+      if (!layer) return;
+      layer.colorB = hexToRgbObj(e.target.value);
+      layer.useCustomColors = true;
+      if ($("liveFxLayerCustomColor")) $("liveFxLayerCustomColor").checked = true;
     });
   }
 
@@ -4184,6 +5270,27 @@ function wireEvents() {
 
   // Global Save / Import / Export / Reset
   $("btnSaveAll").addEventListener("click", async () => {
+    if (f75Dev.connected) {
+      try {
+        await flashF75ChangedLayers();
+        if (state.macros.some((m) => m.events && m.events.length > 0)) {
+          await f75Dev.writeMacros(state.macros);
+        }
+        if (state.config.ledModeHw === 20) {
+          await f75Dev.writeCustomRgb(state.perKeyColors, state.config);
+        }
+        await f75Dev.writeLedConfig(state.config);
+        saveF75LocalProfile();
+        dirtyFlags.light = false;
+        dirtyFlags.customRgb = false;
+        snapshotSavedKeymap();
+        renderKeyboard();
+        showToast(t("msgSavedAll"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
     if (!dev.connected) return showToast(t("msgNeedConnect"), true);
     const hasKeymap = countUnsavedKeys() > 0;
     const hasMacros = hasUnsavedMacros();
@@ -4719,8 +5826,12 @@ if (isDesktopRawKeySupported()) {
 }
 
 window.addEventListener("keydown", (e) => {
-  // Mode 7 (Reaction): light up the exact key being typed on the virtual keyboard
-  if (Number(state.config.ledModeHw) === 7 && !e.repeat) {
+  if (liveFxEngine.running && !e.repeat) {
+    const uiIdx = DOM_CODE_TO_UI[e.code];
+    if (uiIdx !== undefined) liveFxEngine.triggerKeyPulse(uiIdx);
+  }
+  // Mode 7 (Reaction): light up the exact key being typed on the virtual keyboard (skip during Live FX / Music)
+  if (Number(state.config.ledModeHw) === 7 && !e.repeat && !liveFxEngine.running && !musicEngine.running) {
     const uiIdx = DOM_CODE_TO_UI[e.code];
     if (uiIdx !== undefined) triggerRgbReactivePulse(uiIdx);
   }
@@ -4755,7 +5866,7 @@ window.addEventListener("keyup", (e) => {
 
 async function runAutoSaveOnBlur() {
   if (saveMode !== "auto_blur") return;
-  if (!dev.connected || dev.demoMode || autoSaveInFlight || isLiveRgbActive()) return;
+  if (!dev.connected || dev.demoMode || f75Dev.connected || autoSaveInFlight || isLiveRgbActive()) return;
   const hasKeymap = countUnsavedKeys() > 0;
   const hasCustom = dirtyFlags.customRgb;
   const hasLight = dirtyFlags.light;
@@ -4784,10 +5895,10 @@ async function runAutoSaveOnBlur() {
       await dev.writeSideLed(state.sideLed, state.profileIndex);
       dirtyFlags.sideLed = false;
     }
-    dev.log("SYS", "Auto-Save on Blur completed");
+    dev.log("SYS", "Auto-Apply completed");
     showToast(t("msgAutoSavedBlur"));
   } catch (err) {
-    dev.log("SYS", `Auto-Save error: ${err.message}`);
+    dev.log("SYS", `Auto-Apply error: ${err.message}`);
   } finally {
     autoSaveInFlight = false;
     if (autoSaveQueued) {
@@ -4818,13 +5929,13 @@ document.addEventListener("visibilitychange", () => {
 
 // Global Auto-Connect to previously authorized NT75 HID device
 async function tryAutoConnectSavedHid(silent = true) {
-  if (dev.connected) return;
+  if (dev.connected || f75Dev.connected) return;
   try {
     const ok = await dev.autoConnect();
     if (ok) {
       await pullFromDevice();
       updateConnectionUI();
-      if (!silent) showToast(t("msgConnected"));
+      if (!silent) showToast(t("msgConnected", { name: (dev.device && dev.device.productName) || "NT75" }));
     }
   } catch (err) {
     dev.log("SYS", `Auto-connect skipped: ${err.message}`);
@@ -4841,6 +5952,12 @@ if ("hid" in navigator) {
       if (liveFxEngine.running) await stopLiveFxMode(false);
       if (slideEngine.running) await stopSlideStudioMode(false);
       await dev.disconnect();
+      updateConnectionUI();
+    } else if (f75Dev.device && e.device === f75Dev.device) {
+      await f75Dev.disconnect();
+      initDefaults();
+      syncConfigControls();
+      renderKeyboard();
       updateConnectionUI();
     }
   });
@@ -4996,6 +6113,591 @@ function initLayoutScaleAndSplitter() {
   applyScale();
 }
 
+/* ==================== MULTI-KEYBOARD MODEL & F75 128x128 TFT SCREEN STUDIO ==================== */
+const tftState = {
+  file: null,
+  fileName: "",
+  sourceFrames: [], // Array of { bitmap/canvas, durationMs }
+  encodedFrames: [], // Array of Uint8Array(32768) RGB565BE
+  previewCanvases: [], // Array of 128x128 canvases for smooth preview
+  delayMs: 80,
+  fitMode: "cover",
+  cropZoom: 1.0,
+  cropX: 0, // -100..+100 (% offset)
+  cropY: 0, // -100..+100 (% offset)
+  bgColor: "#000000",
+  animIdx: 0,
+  animTimer: null,
+  uploading: false,
+};
+
+let tftCropRebuildTimer = null;
+
+function openF75TftCacheDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
+    const req = indexedDB.open("nt75_f75_tft_cache_v1", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("screens")) db.createObjectStore("screens");
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+  });
+}
+
+async function saveF75TftCache() {
+  try {
+    if (!tftState.encodedFrames || tftState.encodedFrames.length === 0) return;
+    const db = await openF75TftCacheDb();
+    const tx = db.transaction("screens", "readwrite");
+    tx.objectStore("screens").put(
+      {
+        fileName: tftState.fileName || "Ảnh đã nạp gần nhất",
+        delayMs: tftState.delayMs,
+        frames: tftState.encodedFrames.map((f) => f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength)),
+        savedAt: Date.now(),
+      },
+      "last_uploaded"
+    );
+    await new Promise((res, rej) => {
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  } catch (_) {}
+}
+
+function decodeRgb565BeToCanvas(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const c = document.createElement("canvas");
+  c.width = F75_SCREEN_W;
+  c.height = F75_SCREEN_H;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(F75_SCREEN_W, F75_SCREEN_H);
+  const dst = img.data;
+  const pxCount = F75_SCREEN_W * F75_SCREEN_H;
+  for (let i = 0; i < pxCount; i++) {
+    const hi = bytes[i * 2] || 0;
+    const lo = bytes[i * 2 + 1] || 0;
+    const v = (hi << 8) | lo;
+    const r = ((v >> 11) & 0x1f) * 255 / 31;
+    const g = ((v >> 5) & 0x3f) * 255 / 63;
+    const b = (v & 0x1f) * 255 / 31;
+    dst[i * 4] = Math.round(r);
+    dst[i * 4 + 1] = Math.round(g);
+    dst[i * 4 + 2] = Math.round(b);
+    dst[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+async function loadF75TftCache(silent = false) {
+  try {
+    const db = await openF75TftCacheDb();
+    const rec = await new Promise((resolve, reject) => {
+      const tx = db.transaction("screens", "readonly");
+      const req = tx.objectStore("screens").get("last_uploaded");
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!rec || !Array.isArray(rec.frames) || rec.frames.length === 0) {
+      if (!silent) {
+        showToast("Firmware F75 không hỗ trợ đọc ngược ảnh từ Flash — chưa có bản lưu gần nhất trên trình duyệt này.", true);
+      }
+      return false;
+    }
+    const canvases = rec.frames.map((ab) => decodeRgb565BeToCanvas(ab));
+    tftState.file = null;
+    tftState.fileName = rec.fileName || "Ảnh đã nạp gần nhất";
+    tftState.sourceFrames = canvases;
+    tftState.previewCanvases = canvases;
+    tftState.encodedFrames = rec.frames.map((ab) => new Uint8Array(ab));
+    tftState.delayMs = Math.max(30, Math.min(500, Number(rec.delayMs) || 80));
+    tftState.cropZoom = 1.0;
+    tftState.cropX = 0;
+    tftState.cropY = 0;
+    if ($("screenFileName")) $("screenFileName").textContent = `${tftState.fileName} (đã lưu)`;
+    if ($("screenDelaySlider")) $("screenDelaySlider").value = String(tftState.delayMs);
+    if ($("screenDelayVal")) {
+      $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
+    }
+    const count = tftState.encodedFrames.length;
+    const totalKb = Math.round((count * F75_SCREEN_W * F75_SCREEN_H * 2) / 1024);
+    if ($("screenFrameCount")) $("screenFrameCount").textContent = `${count} / ${F75_MAX_GIF_FRAMES}`;
+    if ($("screenPayloadSize")) $("screenPayloadSize").textContent = `${totalKb} KB`;
+    const isF75Wireless = Boolean(f75Dev.connected && f75Dev.device && f75Dev.device.productId === 0x0150);
+    if ($("btnScreenUpload")) $("btnScreenUpload").disabled = isF75Wireless || count === 0 || tftState.uploading;
+    syncTftCropControls();
+    restartTftPreviewAnim();
+    if (!silent) showToast(`Đã tải lại ảnh/GIF gần nhất (${count} khung hình)!`);
+    return true;
+  } catch (_) {
+    if (!silent) showToast("Không thể đọc bộ nhớ đệm ảnh màn hình.", true);
+    return false;
+  }
+}
+
+function syncTftCropControls() {
+  const isCustom = tftState.fitMode === "custom";
+  if ($("screenCropControls")) $("screenCropControls").style.display = isCustom ? "flex" : "none";
+  if ($("screenPreviewCanvas")) {
+    $("screenPreviewCanvas").style.cursor = isCustom && tftState.sourceFrames.length > 0 ? "grab" : "default";
+  }
+  const zoomPct = Math.round((tftState.cropZoom || 1) * 100);
+  if ($("screenCropZoom")) $("screenCropZoom").value = String(zoomPct);
+  if ($("screenCropZoomVal")) $("screenCropZoomVal").textContent = `${zoomPct}%`;
+  if ($("screenCropX")) $("screenCropX").value = String(Math.round(tftState.cropX || 0));
+  if ($("screenCropXVal")) $("screenCropXVal").textContent = `${Math.round(tftState.cropX || 0)}%`;
+  if ($("screenCropY")) $("screenCropY").value = String(Math.round(tftState.cropY || 0));
+  if ($("screenCropYVal")) $("screenCropYVal").textContent = `${Math.round(tftState.cropY || 0)}%`;
+}
+
+function renderTftSourceFrameToCanvas(src, ctx) {
+  ctx.fillStyle = tftState.bgColor || "#000000";
+  ctx.fillRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+  const sw = src.width || F75_SCREEN_W;
+  const sh = src.height || F75_SCREEN_H;
+  if (tftState.fitMode === "custom") {
+    const baseScale = Math.max(F75_SCREEN_W / sw, F75_SCREEN_H / sh);
+    const scale = baseScale * Math.max(1.0, Math.min(3.5, tftState.cropZoom || 1.0));
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const maxPanX = Math.max(0, (dw - F75_SCREEN_W) / 2);
+    const maxPanY = Math.max(0, (dh - F75_SCREEN_H) / 2);
+    const dx = (F75_SCREEN_W - dw) / 2 + ((tftState.cropX || 0) / 100) * maxPanX;
+    const dy = (F75_SCREEN_H - dh) / 2 + ((tftState.cropY || 0) / 100) * maxPanY;
+    ctx.drawImage(src, dx, dy, dw, dh);
+  } else {
+    const scale =
+      tftState.fitMode === "contain"
+        ? Math.min(F75_SCREEN_W / sw, F75_SCREEN_H / sh)
+        : Math.max(F75_SCREEN_W / sw, F75_SCREEN_H / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const dx = (F75_SCREEN_W - dw) / 2;
+    const dy = (F75_SCREEN_H - dh) / 2;
+    ctx.drawImage(src, dx, dy, dw, dh);
+  }
+}
+
+function previewLiveTftCropFrame() {
+  const src = tftState.sourceFrames[tftState.animIdx] || tftState.sourceFrames[0];
+  if (!src) return;
+  for (const target of [$("screenPreviewCanvas"), $("chassisTftCanvas")]) {
+    if (!target) continue;
+    const ctx = target.getContext("2d");
+    if (ctx) renderTftSourceFrameToCanvas(src, ctx);
+  }
+}
+
+function scheduleTftCropRebuild() {
+  previewLiveTftCropFrame();
+  if (tftCropRebuildTimer) clearTimeout(tftCropRebuildTimer);
+  tftCropRebuildTimer = setTimeout(() => {
+    tftCropRebuildTimer = null;
+    if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+  }, 120);
+}
+
+function setDeviceModel(model) {
+  const chosen = model === "f75" ? "f75" : "nt75";
+  state.deviceModel = chosen;
+  try { localStorage.setItem("nt75_device_model", chosen); } catch (_) {}
+  const sel = $("deviceModelSelect");
+  if (sel) sel.value = chosen;
+  const screenNav = $("navScreenBtn");
+  if (screenNav) screenNav.style.display = chosen === "f75" ? "" : "none";
+  const sideLedBtn = document.querySelector('#lightSubTabs [data-sub="sideled"]');
+  if (sideLedBtn) sideLedBtn.style.display = chosen === "f75" ? "none" : "";
+  if (chosen === "f75" && state.lightSubTab === "sideled") {
+    const fxBtn = document.querySelector('#lightSubTabs [data-sub="effects"]');
+    if (fxBtn) fxBtn.click();
+  }
+  if (chosen !== "f75" && state.activeTab === "screen") {
+    switchTab("keymap");
+  }
+  const fnGuideNt75 = $("fnGuideGridNt75");
+  const fnGuideF75 = $("fnGuideGridF75");
+  const fnGuideTitle = $("sysFnGuideTitleEl");
+  if (fnGuideNt75) fnGuideNt75.style.display = chosen === "f75" ? "none" : "";
+  if (fnGuideF75) fnGuideF75.style.display = chosen === "f75" ? "" : "none";
+  if (fnGuideTitle) {
+    fnGuideTitle.textContent =
+      chosen === "f75"
+        ? "Hướng dẫn tổ hợp phím Fn cứng (Mặc định firmware F-englingdu F75)"
+        : t("sysFnGuideTitle");
+  }
+  applyTheme(state.themePref);
+applyCaseColor(state.caseColor);
+  renderLightModeSelect();
+  renderMusicControls();
+  applySideLedPreview();
+  syncConfigControls();
+  renderKeyboard();
+  if (applyUiScaleFn) applyUiScaleFn();
+}
+
+function drawDefaultTftClock(ctx) {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const dd = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}`;
+  ctx.fillStyle = "#080b14";
+  ctx.fillRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+  ctx.strokeStyle = "#2dd4bf";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, F75_SCREEN_W - 8, F75_SCREEN_H - 8);
+  ctx.fillStyle = "#2dd4bf";
+  ctx.font = "bold 14px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("F75 TFT", 64, 30);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "bold 36px monospace";
+  ctx.fillText(`${hh}:${mm}`, 64, 76);
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "bold 15px monospace";
+  ctx.fillText(dd, 64, 106);
+}
+
+function drawChassisTftFrame() {
+  const mini = $("chassisTftCanvas");
+  const big = $("screenPreviewCanvas");
+  const frameCanvas = tftState.previewCanvases[tftState.animIdx];
+  for (const target of [mini, big]) {
+    if (!target) continue;
+    const ctx = target.getContext("2d");
+    if (!ctx) continue;
+    if (frameCanvas) {
+      ctx.clearRect(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+      ctx.drawImage(frameCanvas, 0, 0, F75_SCREEN_W, F75_SCREEN_H);
+    } else {
+      drawDefaultTftClock(ctx);
+    }
+  }
+}
+
+function restartTftPreviewAnim() {
+  if (tftState.animTimer) {
+    clearInterval(tftState.animTimer);
+    tftState.animTimer = null;
+  }
+  tftState.animIdx = 0;
+  drawChassisTftFrame();
+  if (tftState.previewCanvases.length > 1) {
+    tftState.animTimer = setInterval(() => {
+      if (document.hidden) return;
+      tftState.animIdx = (tftState.animIdx + 1) % tftState.previewCanvases.length;
+      drawChassisTftFrame();
+    }, Math.max(30, tftState.delayMs));
+  } else {
+    // Keep default live clock refreshed every 10s when no custom image is loaded
+    tftState.animTimer = setInterval(() => {
+      if (!document.hidden && tftState.previewCanvases.length === 0) drawChassisTftFrame();
+    }, 10000);
+  }
+}
+
+function rebuildEncodedTftFrames() {
+  tftState.previewCanvases = [];
+  tftState.encodedFrames = [];
+  for (const src of tftState.sourceFrames) {
+    const c = document.createElement("canvas");
+    c.width = F75_SCREEN_W;
+    c.height = F75_SCREEN_H;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    renderTftSourceFrameToCanvas(src, ctx);
+
+    const imgData = ctx.getImageData(0, 0, F75_SCREEN_W, F75_SCREEN_H);
+    tftState.previewCanvases.push(c);
+    tftState.encodedFrames.push(encodeRgbaToRgb565BE(imgData));
+  }
+
+  const count = tftState.encodedFrames.length;
+  const totalKb = Math.round((count * F75_SCREEN_W * F75_SCREEN_H * 2) / 1024);
+  if ($("screenFrameCount")) $("screenFrameCount").textContent = `${count} / ${F75_MAX_GIF_FRAMES}`;
+  if ($("screenPayloadSize")) $("screenPayloadSize").textContent = `${totalKb} KB`;
+  const isF75Wireless = Boolean(f75Dev.connected && f75Dev.device && f75Dev.device.productId === 0x0150);
+  if ($("btnScreenUpload")) $("btnScreenUpload").disabled = isF75Wireless || count === 0 || tftState.uploading;
+  restartTftPreviewAnim();
+}
+
+async function decodeImageOrGifFile(file) {
+  const rawFrames = [];
+  let detectedDelayMs = 80;
+
+  if (file.type === "image/gif" && typeof ImageDecoder !== "undefined") {
+    const ab = await file.arrayBuffer();
+    const decoder = new ImageDecoder({ data: ab, type: "image/gif" });
+    await decoder.tracks.ready;
+    const track = decoder.tracks.selectedTrack;
+    const total = track ? track.frameCount : 1;
+    // Evenly downsample if GIF exceeds F75 hardware limit (150 frames)
+    const step = total > F75_MAX_GIF_FRAMES ? total / F75_MAX_GIF_FRAMES : 1;
+    const targetCount = Math.min(total, F75_MAX_GIF_FRAMES);
+
+    for (let i = 0; i < targetCount; i++) {
+      const idx = Math.min(total - 1, Math.floor(i * step));
+      const res = await decoder.decode({ frameIndex: idx });
+      const vf = res.image;
+      if (i === 0 && vf.duration) {
+        detectedDelayMs = Math.max(30, Math.min(500, Math.round((vf.duration / 1000) * step)));
+      }
+      const c = document.createElement("canvas");
+      c.width = vf.displayWidth || vf.codedWidth || F75_SCREEN_W;
+      c.height = vf.displayHeight || vf.codedHeight || F75_SCREEN_H;
+      c.getContext("2d").drawImage(vf, 0, 0, c.width, c.height);
+      vf.close();
+      rawFrames.push(c);
+    }
+    decoder.close();
+  } else {
+    const bmp = await createImageBitmap(file);
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    bmp.close();
+    rawFrames.push(c);
+  }
+
+  return { rawFrames, detectedDelayMs };
+}
+
+function initF75ScreenStudio() {
+  try {
+    const savedModel = localStorage.getItem("nt75_device_model");
+    if (savedModel === "f75" || savedModel === "nt75") state.deviceModel = savedModel;
+  } catch (_) {}
+
+  const pickBtn = $("btnScreenPickFile");
+  const fileInp = $("screenFileInput");
+  if (pickBtn && fileInp) {
+    pickBtn.addEventListener("click", () => fileInp.click());
+    fileInp.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        $("screenFileName").textContent = file.name;
+        const { rawFrames, detectedDelayMs } = await decodeImageOrGifFile(file);
+        tftState.file = file;
+        tftState.fileName = file.name;
+        tftState.sourceFrames = rawFrames;
+        tftState.cropZoom = 1.0;
+        tftState.cropX = 0;
+        tftState.cropY = 0;
+        tftState.delayMs = Math.round(detectedDelayMs / 10) * 10;
+        if ($("screenDelaySlider")) $("screenDelaySlider").value = String(tftState.delayMs);
+        if ($("screenDelayVal")) {
+          $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
+        }
+        syncTftCropControls();
+        rebuildEncodedTftFrames();
+      } catch (err) {
+        showToast(err.message || "Không thể giải mã ảnh/GIF.", true);
+      }
+      fileInp.value = "";
+    });
+  }
+
+  if ($("screenFitMode")) {
+    $("screenFitMode").addEventListener("change", (e) => {
+      tftState.fitMode = e.target.value;
+      syncTftCropControls();
+      if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+    });
+  }
+  if ($("btnScreenLoadCached")) {
+    $("btnScreenLoadCached").addEventListener("click", () => loadF75TftCache(false));
+  }
+  if ($("screenCropZoom")) {
+    $("screenCropZoom").addEventListener("input", (e) => {
+      tftState.cropZoom = Math.max(1.0, Math.min(3.5, (Number(e.target.value) || 100) / 100));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+  }
+  if ($("screenCropX")) {
+    $("screenCropX").addEventListener("input", (e) => {
+      tftState.cropX = Math.max(-100, Math.min(100, Number(e.target.value) || 0));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+  }
+  if ($("screenCropY")) {
+    $("screenCropY").addEventListener("input", (e) => {
+      tftState.cropY = Math.max(-100, Math.min(100, Number(e.target.value) || 0));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+  }
+  if ($("btnScreenResetCrop")) {
+    $("btnScreenResetCrop").addEventListener("click", () => {
+      tftState.cropZoom = 1.0;
+      tftState.cropX = 0;
+      tftState.cropY = 0;
+      syncTftCropControls();
+      if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+    });
+  }
+  const previewCanvas = $("screenPreviewCanvas");
+  if (previewCanvas) {
+    let cropDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    previewCanvas.addEventListener("pointerdown", (e) => {
+      if (tftState.fitMode !== "custom" || tftState.sourceFrames.length === 0) return;
+      cropDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      startPanX = tftState.cropX;
+      startPanY = tftState.cropY;
+      previewCanvas.style.cursor = "grabbing";
+      try { previewCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    previewCanvas.addEventListener("pointermove", (e) => {
+      if (!cropDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      tftState.cropX = Math.max(-100, Math.min(100, Math.round(startPanX + dx * 1.4)));
+      tftState.cropY = Math.max(-100, Math.min(100, Math.round(startPanY + dy * 1.4)));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    });
+    const endDrag = () => {
+      if (!cropDragging) return;
+      cropDragging = false;
+      previewCanvas.style.cursor = tftState.fitMode === "custom" ? "grab" : "default";
+    };
+    previewCanvas.addEventListener("pointerup", endDrag);
+    previewCanvas.addEventListener("pointercancel", endDrag);
+    previewCanvas.addEventListener("wheel", (e) => {
+      if (tftState.fitMode !== "custom" || tftState.sourceFrames.length === 0) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      tftState.cropZoom = Math.max(1.0, Math.min(3.5, Math.round((tftState.cropZoom + delta) * 20) / 20));
+      syncTftCropControls();
+      scheduleTftCropRebuild();
+    }, { passive: false });
+  }
+  if ($("screenBgColor")) {
+    $("screenBgColor").addEventListener("input", (e) => {
+      tftState.bgColor = e.target.value;
+      if (tftState.sourceFrames.length > 0) rebuildEncodedTftFrames();
+    });
+  }
+  if ($("screenDelaySlider")) {
+    $("screenDelaySlider").addEventListener("input", (e) => {
+      tftState.delayMs = Math.max(30, Math.min(500, Number(e.target.value) || 80));
+      $("screenDelayVal").textContent = `${tftState.delayMs} ms (~${Math.round(1000 / tftState.delayMs)} FPS)`;
+      restartTftPreviewAnim();
+    });
+  }
+  if ($("btnScreenGenDemoGif")) {
+    $("btnScreenGenDemoGif").addEventListener("click", () => {
+      // Generate a smooth 24-frame neon orbital animation offline for instant GIF upload testing
+      const demoFrames = [];
+      const total = 24;
+      for (let f = 0; f < total; f++) {
+        const c = document.createElement("canvas");
+        c.width = F75_SCREEN_W;
+        c.height = F75_SCREEN_H;
+        const ctx = c.getContext("2d");
+        const ang = (f / total) * Math.PI * 2;
+        const hue = Math.round((f / total) * 360);
+
+        ctx.fillStyle = "#060812";
+        ctx.fillRect(0, 0, 128, 128);
+
+        // Glowing outer ring
+        ctx.strokeStyle = `hsl(${hue}, 95%, 58%)`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(64, 64, 52, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Orbiting bright comet + trail
+        for (let t = 0; t < 6; t++) {
+          const ta = ang - t * 0.22;
+          const tx = 64 + Math.cos(ta) * 36;
+          const ty = 64 + Math.sin(ta) * 36;
+          ctx.fillStyle = `hsla(${(hue + t * 20) % 360}, 100%, 62%, ${(1 - t * 0.16).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 10 - t * 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Center text
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 20px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("F75", 64, 70);
+        demoFrames.push(c);
+      }
+      tftState.file = null;
+      tftState.sourceFrames = demoFrames;
+      tftState.delayMs = 60;
+      if ($("screenFileName")) $("screenFileName").textContent = "Demo Orbit Animation (24 frames)";
+      if ($("screenDelaySlider")) $("screenDelaySlider").value = "60";
+      if ($("screenDelayVal")) $("screenDelayVal").textContent = "60 ms (~17 FPS)";
+      rebuildEncodedTftFrames();
+    });
+  }
+
+  if ($("btnScreenSyncClock")) {
+    $("btnScreenSyncClock").addEventListener("click", async () => {
+      if (!f75Dev.connected) return showToast(t("msgNeedF75Connect"), true);
+      try {
+        await f75Dev.syncClock(new Date());
+        showToast(t("msgScreenClockSynced"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+  if ($("btnScreenCancel")) {
+    $("btnScreenCancel").addEventListener("click", () => {
+      f75Dev.cancelScreenUpload();
+    });
+  }
+  if ($("btnScreenUpload")) {
+    $("btnScreenUpload").addEventListener("click", async () => {
+      if (tftState.encodedFrames.length === 0) return;
+      if (!f75Dev.connected) return showToast(t("msgNeedF75Connect"), true);
+      tftState.uploading = true;
+      $("btnScreenUpload").disabled = true;
+      $("btnScreenCancel").style.display = "inline-flex";
+      $("screenProgressWrap").style.display = "flex";
+      $("screenProgressBar").style.width = "0%";
+      $("screenProgressPct").textContent = "0%";
+      try {
+        const ok = await f75Dev.uploadScreenFrames(tftState.encodedFrames, tftState.delayMs, (pct, cur, tot) => {
+          const p = Math.min(100, Math.round(pct));
+          $("screenProgressBar").style.width = `${p}%`;
+          $("screenProgressPct").textContent = `${p}%`;
+          $("screenProgressLabel").textContent =
+            state.lang === "vi" ? `Đang nạp khung ${cur} / ${tot}...` : `Flashing frame ${cur} / ${tot}...`;
+        });
+        if (ok) saveF75TftCache();
+        showToast(ok ? t("msgScreenUploaded") : t("msgScreenCancelled"), !ok);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        tftState.uploading = false;
+        $("btnScreenUpload").disabled = tftState.encodedFrames.length === 0;
+        $("btnScreenCancel").style.display = "none";
+      }
+    });
+  }
+
+  setDeviceModel(state.deviceModel || "nt75");
+  restartTftPreviewAnim();
+}
+
 function initIdealSliderTicks() {
   document.querySelectorAll('input[type="range"][data-ideal]').forEach((slider) => {
     const min = Number(slider.min);
@@ -5039,6 +6741,7 @@ function initIdealSliderTicks() {
 initDefaults();
 loadLiveFxSettings();
 loadSlideStudioSettings();
+applyTheme(state.themePref);
 applyCaseColor(state.caseColor);
 renderModifierChips();
 renderColorSwatches();
@@ -5047,6 +6750,7 @@ wireEvents();
 initIdealSliderTicks();
 applyLanguage();
 initLayoutScaleAndSplitter();
+initF75ScreenStudio();
 renderMatrixInspector();
 startRgbPreviewLoop();
 tryAutoConnectSavedHid(true);

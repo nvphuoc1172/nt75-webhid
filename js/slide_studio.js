@@ -555,7 +555,12 @@ export class SlideStudioEngine {
     this.onFrame = null;
     this.onSlideChange = null;
 
-    this.keys = NT75_LAYOUT.map((k) => {
+    this.setLayout(NT75_LAYOUT);
+  }
+
+  setLayout(layoutArray) {
+    const src = Array.isArray(layoutArray) && layoutArray.length > 0 ? layoutArray : NT75_LAYOUT;
+    this.keys = src.map((k) => {
       const cx = k.x + k.w * 0.5;
       const nx = clamp01(cx / 16.25);
       const ny = clamp01(k.row / 5);
